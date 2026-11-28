@@ -16,7 +16,7 @@ The project will focus on basic functionality only, with mapper support limited 
 
 - [x] **iNES Format Parsing**: Header validation, Mapper ID extraction, PRG/CHR ROM loading.
 - [x] **CPU Core (Ricoh 2A03)**: MOS 6502 instruction decoding, address modes, and interrupt handling.
-- [ ] **PPU (Picture Processing Unit)**: Background rendering, OAM sprite rendering, and NMI logic.
+- [x] **PPU (Picture Processing Unit)**: Background rendering, OAM sprite rendering, and NMI logic.
 - [ ] **APU (Audio Processing Unit)**: Pulse, Triangle, Noise, and DMC channel synthesis.
 - [ ] **Mappers**:
   - [ ] Mapper 0 (NROM)
