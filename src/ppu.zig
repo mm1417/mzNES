@@ -62,6 +62,7 @@ pub const PPU = struct {
     nmi_pending: bool = false,
     frame_complete: bool = false,
     scanline_start: bool = false,
+    bg_opaque: [256]bool = @splat(false), // 存放非透明pixel
 
     pub fn init(ctrd: *const cartridge_mod.Cartridge) PPU {
         var ppu = PPU{
@@ -96,6 +97,76 @@ pub const PPU = struct {
         self.v = (self.v & 0x041F) | (self.t & 0x7BE0);
     }
 
+    fn sprite0Pixel(self: *const PPU, screen_x: usize, screen_y: usize) u8 {
+        // sprite 0 占 OAM的前四字节
+        const y = self.oam[0];
+        const tile_index = self.oam[1];
+        const attribute = self.oam[2];
+        const x = self.oam[3];
+
+        const sprite_x = @as(usize, x);
+        const sprite_y = @as(usize, y) + 1;
+
+        // 判断当前扫描位置是否在 Sprite 0 内
+        if (screen_x < sprite_x or screen_x >= sprite_x + 8)
+            return 0;
+
+        if (screen_y < sprite_y or screen_y >= sprite_y + 8)
+            return 0;
+
+        var local_x = screen_x - sprite_x;
+        var local_y = screen_y - sprite_y;
+
+        // 处理attribute的flip
+        const flip_h = attribute & 0b0100_0000 != 0;
+        const flip_v = attribute & 0b1000_0000 != 0;
+
+        if (flip_h) local_x = 7 - local_x;
+        if (flip_v) local_y = 7 - local_y;
+
+        // 处理tile_index
+        const pattern_base: u16 = @as(u16, (self.ctrl >> 3) & 0x01) * 0x1000;
+        const tile_addr: u16 = pattern_base + @as(u16, tile_index) * 16;
+
+        const y_u16: u16 = @intCast(local_y);
+        const lo = self.readRam(tile_addr + y_u16);
+        const hi = self.readRam(tile_addr + y_u16 + 8);
+
+        const bit: u3 = @intCast(local_x);
+
+        return ((hi >> bit) & 1) << 1 | (lo >> bit) & 1;
+    }
+
+    fn check0Hit(self: *PPU) void {
+        // 检测sprite 0位，如果触发则返回
+        if (self.status & 0b0100_0000 != 0) return;
+
+        // 只在可见扫描线内检测
+        if (self.scanline < 0 or self.scanline >= 240) return;
+
+        // dot 1..256 对应 屏幕x 0..255
+        // x = 255 不产生hit
+        if (self.dot < 1 or self.dot >= 256) return;
+
+        // musk 必须启用背景和sprite渲染
+        if (!self.renderingEnabled()) return;
+
+        const x: usize = @intCast(self.dot - 1);
+        const y: usize = @intCast(self.scanline);
+
+        // 左侧8像素开关检测
+        if (x < 8 and (self.mask & 0b0000_0110) != 0b0000_0110) return;
+
+        // 背景像素不为0
+        if (!self.bg_opaque[x]) return;
+
+        // sprite 0 不为0
+        if (sprite0Pixel(self, x, y) == 0) return;
+
+        // ----- sprite 0 HIT!!! -----
+        self.status |= 0b0100_0000;
+    }
+
     pub fn step(self: *PPU) void {
         // scanline 0-239    可见区域，PPU 在画像素
         // scanline 240      Post-render
@@ -103,6 +174,7 @@ pub const PPU = struct {
         // scanline 261      Pre-render 扫描线（为下一帧准备）
         self.scanline_start = false;
         self.dot += 1;
+        check0Hit(self);
 
         // 当前可见扫描线开始
         if (self.dot == 1 and self.scanline < 240) {
@@ -133,7 +205,6 @@ pub const PPU = struct {
         // VBlank
         if (self.dot == 1 and self.scanline == 241) {
             self.status |= 0b1000_0000; // enable VBlank bit (7th bit)
-            self.status |= 0b0100_0000; // TMEP: enable 0 hit bit (6th bit)
 
             if (self.ctrl & 0b1000_0000 != 0) {
                 self.nmi_pending = true;
@@ -144,12 +215,7 @@ pub const PPU = struct {
 
         // Pre-render
         if (self.dot == 1 and self.scanline == 261) {
-            // self.status &= 0b0111_1111; // clear VBlank (7th)
-            self.status &= 0b0001_1111; // TEMP: clear VBlank (7th), 0 Hit(6th), Sprite Overflow(5th)
-        }
-
-        if (self.dot == 280 and self.scanline == 261) {
-            // copy vertical scroll:
+            self.status &= 0b0001_1111; // clear VBlank (7th), 0 Hit(6th), Sprite Overflow(5th)
         }
 
         if (self.dot >= MAX_DOT) {
@@ -429,14 +495,6 @@ pub fn renderSprite(ppu: *PPU, fb: *[256 * 240]u32) void {
         const attribute = ppu.oam[base - 2];
         const x = ppu.oam[base - 1];
 
-        // ===== DEBUG =====
-        // if (y < 0xEF) {
-        //     std.debug.print(
-        //         "sprite {d}: Y={X:0>2} T={X:0>2} A={X:0>2} X={X:0>2}\n",
-        //         .{ sprite_index - 1, y, tile_index, attribute, x },
-        //     );
-        // }
-
         // 处理attribute
         const flip_v = attribute & 0b1000_0000 != 0;
         const flip_h = attribute & 0b0100_0000 != 0;
@@ -452,39 +510,6 @@ pub fn renderSprite(ppu: *PPU, fb: *[256 * 240]u32) void {
             tile_arr[i] = ppu.readRam(tile_addr + @as(u16, @intCast(i)));
         }
         const decoded_tile = decodeTile(&tile_arr);
-
-        // ===== DEBUG =====
-        // if (sprite_index == 1) {
-        //     var visible_pixels: usize = 0;
-
-        //     for (decoded_tile) |pixel| {
-        //         if (pixel != 0) {
-        //             visible_pixels += 1;
-        //         }
-        //     }
-
-        //     std.debug.print(
-        //         \\===== SPRITE 0 DEBUG =====
-        //         \\PPUCTRL: {b:0>8}
-        //         \\PPUMASK: {b:0>8}
-        //         \\Sprite size: {s}
-        //         \\Pattern base: ${X:0>4}
-        //         \\Tile address: ${X:0>4}
-        //         \\Visible pixels: {d}/64
-        //         \\Palette: {X:0>2} {X:0>2} {X:0>2}
-        //         \\
-        //     , .{
-        //         ppu.ctrl,
-        //         ppu.mask,
-        //         if (ppu.ctrl & 0x20 != 0) "8x16" else "8x8",
-        //         pattern_base,
-        //         tile_addr,
-        //         visible_pixels,
-        //         ppu.readRam(0x3F1D),
-        //         ppu.readRam(0x3F1E),
-        //         ppu.readRam(0x3F1F),
-        //     });
-        // }
 
         for (0..8) |pixel_y| {
             for (0..8) |pixel_x| {
@@ -519,6 +544,8 @@ pub fn renderScanline(ppu: *PPU, fb: *[256 * 240]u32, scanline: usize) void {
     var fine_x: u16 = ppu.fine_x;
     const fine_y: u16 = (ppu.v >> 12) & 0b0111;
 
+    @memset(&ppu.bg_opaque, false);
+
     for (0..256) |screen_x| {
         // 当前nametable
         const nt_index = (nt_y << 1) | nt_x; // 0 至 3
@@ -545,6 +572,7 @@ pub fn renderScanline(ppu: *PPU, fb: *[256 * 240]u32, scanline: usize) void {
             palette_addr = 0;
         } else {
             palette_addr = palette_id * 4 + pixel;
+            ppu.bg_opaque[screen_x] = true;
         }
         const nes_color_index = ppu.palette_ram[palette_addr] & 0x3F;
         const colored_pixel = NES_PALETTE[nes_color_index];
@@ -574,10 +602,8 @@ pub fn incrementY(ppu: *PPU) void {
     ppu.v &= ~@as(u16, 0x7000);
 
     var coarse_y = (ppu.v >> 5) & 0x1F;
-
     if (coarse_y == 29) {
         coarse_y = 0;
-
         // 切换 vertical nametable
         ppu.v ^= 0x0800;
     } else if (coarse_y == 31) {
