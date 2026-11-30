@@ -132,7 +132,7 @@ pub const PPU = struct {
         const lo = self.readRam(tile_addr + y_u16);
         const hi = self.readRam(tile_addr + y_u16 + 8);
 
-        const bit: u3 = @intCast(local_x);
+        const bit: u3 = @intCast(7 - local_x);
 
         return ((hi >> bit) & 1) << 1 | (lo >> bit) & 1;
     }
@@ -174,7 +174,6 @@ pub const PPU = struct {
         // scanline 261      Pre-render 扫描线（为下一帧准备）
         self.scanline_start = false;
         self.dot += 1;
-        check0Hit(self);
 
         // 当前可见扫描线开始
         if (self.dot == 1 and self.scanline < 240) {
@@ -201,6 +200,8 @@ pub const PPU = struct {
                 self.copyVertical();
             }
         }
+
+        check0Hit(self);
 
         // VBlank
         if (self.dot == 1 and self.scanline == 241) {
@@ -491,6 +492,10 @@ pub fn renderSprite(ppu: *PPU, fb: *[256 * 240]u32) void {
     while (sprite_index > 0) : (sprite_index -= 1) {
         const base = sprite_index * 4;
         const y = ppu.oam[base - 4];
+
+        // OAM里的精灵大于等于EF是隐藏的！！
+        if (y >= 0xEF) continue;
+
         const tile_index = ppu.oam[base - 3];
         const attribute = ppu.oam[base - 2];
         const x = ppu.oam[base - 1];

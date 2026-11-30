@@ -1,6 +1,9 @@
 pub const SDL_Window = opaque {};
 pub const SDL_Renderer = opaque {};
 pub const SDL_Texture = opaque {};
+pub const SDL_Gamepad = opaque {};
+
+pub const SDL_INIT_GAMEPAD: u32 = 0x0000_2000;
 pub const SDL_INIT_VIDEO: u32 = 0x20;
 
 pub extern fn SDL_Init(flags: u32) bool;
@@ -77,3 +80,57 @@ pub extern fn SDL_SetTextureScaleMode(
     texture: *SDL_Texture,
     scale_mode: SDL_ScaleMode,
 ) bool;
+
+// ----- Gamepad Configuration -----
+pub extern fn SDL_GetKeyboardState(
+    numkeys: ?*c_int,
+) callconv(.c) [*]const bool;
+
+pub extern fn SDL_GetGamepads(
+    count: ?*c_int,
+) ?[*]u32;
+
+pub extern fn SDL_OpenGamepad(
+    instance_id: u32,
+) ?*SDL_Gamepad;
+
+pub extern fn SDL_CloseGamepad(
+    gamepad: *SDL_Gamepad,
+) void;
+
+pub extern fn SDL_GetGamepadButton(
+    gamepad: *SDL_Gamepad,
+    button: c_int,
+) bool;
+
+pub extern fn SDL_GetGamepadAxis(
+    gamepad: *SDL_Gamepad,
+    axis: c_int,
+) i16;
+
+pub extern fn SDL_GetGamepadName(
+    gamepad: *SDL_Gamepad,
+) ?[*:0]const u8;
+
+// SDL有两种不同的内存管理路径，SDL_free只会free()一块指针，用错会崩溃！
+pub extern fn SDL_free(
+    ptr: ?*anyopaque,
+) callconv(.c) void; // callconv(.c) 可以省略
+
+// Gamepad button IDs (SDL3)
+pub const PAD_A: c_int = 0; // SOUTH
+pub const PAD_B: c_int = 1; // EAST
+pub const PAD_BACK: c_int = 4;
+pub const PAD_START: c_int = 6;
+pub const PAD_UP: c_int = 11;
+pub const PAD_DOWN: c_int = 12;
+pub const PAD_LEFT: c_int = 13;
+pub const PAD_RIGHT: c_int = 14;
+
+// Left analog stick axes
+pub const AXIS_LEFT_X: c_int = 0;
+pub const AXIS_LEFT_Y: c_int = 1;
+
+// FRAME CHECK
+pub extern fn SDL_GetPerformanceCounter() callconv(.c) u64;
+pub extern fn SDL_GetPerformanceFrequency() callconv(.c) u64;

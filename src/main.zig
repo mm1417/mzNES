@@ -4,6 +4,7 @@ const cpu_mod = @import("cpu.zig");
 const ppu_mod = @import("ppu.zig");
 const sdl = @import("sdl.zig");
 const cartridge = @import("cartridge.zig");
+const btn_mod = @import("controller.zig");
 
 const SCREEN_WIDTH: u16 = 256;
 const SCREEN_HEIGHT: u16 = 240;
@@ -67,6 +68,63 @@ fn showTileMap(tile: []const u8) [64 * 512]u32 {
     return color_arr;
 }
 
+fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
+    var buttons: u8 = 0;
+
+    const keys = sdl.SDL_GetKeyboardState(null);
+
+    // Keyboard
+    if (keys[29]) buttons |= btn_mod.Buttons.A; // Z
+    if (keys[27]) buttons |= btn_mod.Buttons.B; // X
+    if (keys[229]) buttons |= btn_mod.Buttons.Select; // RShift
+    if (keys[40]) buttons |= btn_mod.Buttons.Start; // Enter
+
+    if (keys[82]) buttons |= btn_mod.Buttons.Up;
+    if (keys[81]) buttons |= btn_mod.Buttons.Down;
+    if (keys[80]) buttons |= btn_mod.Buttons.Left;
+    if (keys[79]) buttons |= btn_mod.Buttons.Right;
+
+    // Gamepad
+    if (gamepad) |pad| {
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_A))
+            buttons |= btn_mod.Buttons.A;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_B))
+            buttons |= btn_mod.Buttons.B;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_BACK))
+            buttons |= btn_mod.Buttons.Select;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_START))
+            buttons |= btn_mod.Buttons.Start;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_UP))
+            buttons |= btn_mod.Buttons.Up;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_DOWN))
+            buttons |= btn_mod.Buttons.Down;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_LEFT))
+            buttons |= btn_mod.Buttons.Left;
+
+        if (sdl.SDL_GetGamepadButton(pad, sdl.PAD_RIGHT))
+            buttons |= btn_mod.Buttons.Right;
+
+        // Left analog stick, with deadzone
+        const deadzone: i16 = 12000;
+
+        const lx = sdl.SDL_GetGamepadAxis(pad, sdl.AXIS_LEFT_X);
+        const ly = sdl.SDL_GetGamepadAxis(pad, sdl.AXIS_LEFT_Y);
+
+        if (lx < -deadzone) buttons |= btn_mod.Buttons.Left;
+        if (lx > deadzone) buttons |= btn_mod.Buttons.Right;
+        if (ly < -deadzone) buttons |= btn_mod.Buttons.Up;
+        if (ly > deadzone) buttons |= btn_mod.Buttons.Down;
+    }
+
+    return buttons;
+}
+
 // ======== MAIN ========
 pub fn main(init: std.process.Init) !void {
     var cart = try cartridge.loadCartridge(init.io, init.gpa, "roms/SMB.nes");
@@ -84,7 +142,7 @@ pub fn main(init: std.process.Init) !void {
     // ----- test -----
 
     // ======== 初始化SDL ========
-    if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO)) {
+    if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO | sdl.SDL_INIT_GAMEPAD)) {
         return error.SDLInitFailed;
     }
     defer sdl.SDL_Quit();
@@ -107,9 +165,51 @@ pub fn main(init: std.process.Init) !void {
     if (!sdl.SDL_SetTextureScaleMode(texture, .nearest)) {
         return error.SDLSetTextureScaleModeFailed;
     }
+
+    // -------- 枚举手柄 --------
+    var gamepad: ?*sdl.SDL_Gamepad = null;
+    var count: c_int = 0;
+    const gamepads = sdl.SDL_GetGamepads(&count);
+
+    if (gamepads) |ids| {
+        defer sdl.SDL_free(@ptrCast(ids));
+
+        if (count > 0) {
+            gamepad = sdl.SDL_OpenGamepad(ids[0]);
+
+            if (gamepad) |pad| {
+                if (sdl.SDL_GetGamepadName(pad)) |name| {
+                    std.debug.print("gamepad connected: {s}\n", .{std.mem.span(name)});
+                }
+            }
+        }
+    }
+
+    defer {
+        if (gamepad) |pad| { // 如果gamepad非空，则解包为pad，非循环语句!
+            sdl.SDL_CloseGamepad(pad);
+        }
+    }
+
     // -------- 初始化SDL --------
 
     var running = true;
+    var buttons: u8 = undefined;
+    // !!IMPORTANT!! 数据类型必须是f32！
+    const DST = struct {
+        x: f32 = 0,
+        y: f32 = 0,
+        w: f32 = 256 * 3,
+        h: f32 = 240 * 3,
+        // x: f32 = 10,
+        // y: f32 = 10,
+        // w: f32 = 256 * 2.5,
+        // h: f32 = 128 * 2.5,
+    };
+
+    var fps_frames: u32 = 0;
+    var fps_start = sdl.SDL_GetPerformanceCounter();
+    const fps_frequency = sdl.SDL_GetPerformanceFrequency();
 
     // ======== main loop here ========
     while (running) {
@@ -120,22 +220,12 @@ pub fn main(init: std.process.Init) !void {
             }
         }
 
-        // !!IMPORTANT!! 数据类型必须是f32！
-        const DST = struct {
-            x: f32 = 0,
-            y: f32 = 0,
-            w: f32 = 256 * 3,
-            h: f32 = 240 * 3,
-            // x: f32 = 10,
-            // y: f32 = 10,
-            // w: f32 = 256 * 2.5,
-            // h: f32 = 128 * 2.5,
-        };
         const dst = DST{};
 
         // ----- step -----
         const before_cycles = cpu.cycles;
         try cpu.step();
+
         const used_cycles = cpu.cycles - before_cycles;
         for (0..used_cycles * 3) |_| {
             bus.ppu.step();
@@ -161,6 +251,11 @@ pub fn main(init: std.process.Init) !void {
 
         if (bus.ppu.frame_complete) {
             bus.ppu.frame_complete = false;
+
+            // ----- collect buttons -----
+            buttons = pollInput(gamepad);
+            bus.controller.setButtons(buttons);
+
             // ppu_mod.renderBackground(&bus.ppu, &framebuffer);
             ppu_mod.renderSprite(&bus.ppu, &framebuffer);
 
@@ -168,7 +263,25 @@ pub fn main(init: std.process.Init) !void {
             _ = sdl.SDL_RenderClear(renderer);
             _ = sdl.SDL_RenderTexture(renderer, texture, null, &dst);
             _ = sdl.SDL_RenderPresent(renderer);
-            sdl.SDL_Delay(6);
+
+            // FRAME CHECK
+            fps_frames += 1;
+            if (fps_frames >= 120) {
+                const now = sdl.SDL_GetPerformanceCounter();
+
+                const elapsed =
+                    @as(f64, @floatFromInt(now - fps_start)) /
+                    @as(f64, @floatFromInt(fps_frequency));
+
+                const fps =
+                    @as(f64, @floatFromInt(fps_frames)) / elapsed;
+
+                std.debug.print("FPS: {d:.2}\n", .{fps});
+
+                fps_frames = 0;
+                fps_start = now;
+            }
+            // sdl.SDL_Delay(6);
         }
     }
     // -------- main loop here --------

@@ -1,6 +1,7 @@
 const memory_mod = @import("memory.zig");
 const cartridge_mod = @import("cartridge.zig");
 const ppu_mod = @import("ppu.zig");
+const controller_mod = @import("controller.zig");
 
 const ADDR_MASK: u16 = 0x07FF;
 const PPU_REG_MASK: u16 = 0x2007; // 8bytes
@@ -8,12 +9,14 @@ const PPU_REG_MASK: u16 = 0x2007; // 8bytes
 pub const Bus = struct {
     ram: memory_mod.Memory,
     ppu: ppu_mod.PPU,
+    controller: controller_mod.Controller,
     cartridge: *const cartridge_mod.Cartridge,
 
     pub fn init(ctrd: *const cartridge_mod.Cartridge) Bus {
         return Bus{
             .ram = memory_mod.Memory.init(),
             .ppu = ppu_mod.PPU.init(ctrd),
+            .controller = .{},
             .cartridge = ctrd,
         };
     }
@@ -26,20 +29,20 @@ pub const Bus = struct {
             // PPU registers with mirrors
             0x2000...0x3FFF => return self.ppu.cpuRead(addr & PPU_REG_MASK),
 
+            // Controller1 outputt
+            0x4016 => return self.controller.read(),
+
+            // Controller2 outputt
+            0x4017 => return 0,
+
             // APU and IO
-            0x4000...0x4017 => {
-                return 0;
-            },
+            0x4000...0x4015 => return 0,
 
             // disabled/test
-            0x4018...0x401F => {
-                return 0;
-            },
+            0x4018...0x401F => return 0,
 
             // mapper cartridge
-            0x4020...0x7FFF => {
-                return 0;
-            },
+            0x4020...0x7FFF => return 0,
 
             // cartridge
             0x8000...0xFFFF => return self.cartridge.cpuRead(addr),
@@ -57,9 +60,13 @@ pub const Bus = struct {
             // OAM DMA, excluded it from APU/IO range
             0x4014 => self.oamDMA(value),
 
+            // All controller input
+            0x4016 => self.controller.write(value),
+
             // APU/IO
             0x4000...0x4013 => {},
-            0x4015...0x4017 => {},
+            0x4015 => {},
+            0x4017 => {},
 
             // disabled/test
             0x4018...0x401F => {},
