@@ -166,6 +166,30 @@ pub fn main(init: std.process.Init) !void {
         return error.SDLSetTextureScaleModeFailed;
     }
 
+    var running = true;
+    var buttons: u8 = undefined;
+    // !!IMPORTANT!! 数据类型必须是f32！
+    const DST = struct {
+        x: f32 = 0,
+        y: f32 = 0,
+        w: f32 = 256 * 3,
+        h: f32 = 240 * 3,
+        // x: f32 = 10,
+        // y: f32 = 10,
+        // w: f32 = 256 * 2.5,
+        // h: f32 = 128 * 2.5,
+    };
+
+    var fps_frames: u32 = 0;
+    var fps_start = sdl.SDL_GetPerformanceCounter();
+    const fps_frequency = sdl.SDL_GetPerformanceFrequency();
+
+    const TARGET_FPS: u64 = 60;
+    const NS_PER_SECOND: u64 = 1_000_000_000;
+    const FRAME_TIME_NS: u64 = NS_PER_SECOND / TARGET_FPS;
+
+    var next_frame_time = sdl.SDL_GetTicksNS() + FRAME_TIME_NS;
+
     // -------- 枚举手柄 --------
     var gamepad: ?*sdl.SDL_Gamepad = null;
     var count: c_int = 0;
@@ -191,36 +215,23 @@ pub fn main(init: std.process.Init) !void {
         }
     }
 
-    // -------- 初始化SDL --------
-
-    var running = true;
-    var buttons: u8 = undefined;
-    // !!IMPORTANT!! 数据类型必须是f32！
-    const DST = struct {
-        x: f32 = 0,
-        y: f32 = 0,
-        w: f32 = 256 * 3,
-        h: f32 = 240 * 3,
-        // x: f32 = 10,
-        // y: f32 = 10,
-        // w: f32 = 256 * 2.5,
-        // h: f32 = 128 * 2.5,
-    };
-
-    var fps_frames: u32 = 0;
-    var fps_start = sdl.SDL_GetPerformanceCounter();
-    const fps_frequency = sdl.SDL_GetPerformanceFrequency();
-
     // ======== main loop here ========
     while (running) {
-        var event: sdl.SDL_Event = undefined;
-        while (sdl.SDL_PollEvent(&event)) {
-            if (event.type == sdl.SDL_EVENT_QUIT) {
-                running = false;
-            }
-        }
-
         const dst = DST{};
+
+        // ----- collect buttons -----
+        if (bus.ppu.controller_sampling == true) {
+            var event: sdl.SDL_Event = undefined;
+            while (sdl.SDL_PollEvent(&event)) {
+                if (event.type == sdl.SDL_EVENT_QUIT) {
+                    running = false;
+                }
+            }
+
+            bus.ppu.controller_sampling = false;
+            buttons = pollInput(gamepad);
+            bus.controller.setButtons(buttons);
+        }
 
         // ----- step -----
         const before_cycles = cpu.cycles;
@@ -249,12 +260,9 @@ pub fn main(init: std.process.Init) !void {
             }
         }
 
+        // ----- FRAME COMPLETE -----
         if (bus.ppu.frame_complete) {
             bus.ppu.frame_complete = false;
-
-            // ----- collect buttons -----
-            buttons = pollInput(gamepad);
-            bus.controller.setButtons(buttons);
 
             // ppu_mod.renderBackground(&bus.ppu, &framebuffer);
             ppu_mod.renderSprite(&bus.ppu, &framebuffer);
@@ -264,7 +272,24 @@ pub fn main(init: std.process.Init) !void {
             _ = sdl.SDL_RenderTexture(renderer, texture, null, &dst);
             _ = sdl.SDL_RenderPresent(renderer);
 
-            // FRAME CHECK
+            // ----- Frame limiter -----
+            const fl_now = sdl.SDL_GetTicksNS();
+
+            if (fl_now < next_frame_time) {
+                sdl.SDL_DelayPrecise(next_frame_time - fl_now);
+            }
+
+            // 计算下一帧的目标时间
+            next_frame_time += FRAME_TIME_NS;
+
+            // 如果模拟或渲染太慢，不要无限追赶
+            const after = sdl.SDL_GetTicksNS();
+
+            if (after > next_frame_time) {
+                next_frame_time = after + FRAME_TIME_NS;
+            }
+
+            // ----- Frame check -----
             fps_frames += 1;
             if (fps_frames >= 120) {
                 const now = sdl.SDL_GetPerformanceCounter();
@@ -281,7 +306,6 @@ pub fn main(init: std.process.Init) !void {
                 fps_frames = 0;
                 fps_start = now;
             }
-            // sdl.SDL_Delay(6);
         }
     }
     // -------- main loop here --------

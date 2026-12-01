@@ -62,7 +62,10 @@ pub const PPU = struct {
     nmi_pending: bool = false,
     frame_complete: bool = false,
     scanline_start: bool = false,
-    bg_opaque: [256]bool = @splat(false), // 存放非透明pixel
+    bg_line_opaque: [256]bool = @splat(false), // 屏幕一行，存放非透明pixel
+    bg_opaque: [256 * 240]bool = @splat(false), // 屏幕整屏，存放非透明pixel
+
+    controller_sampling: bool = false,
 
     pub fn init(ctrd: *const cartridge_mod.Cartridge) PPU {
         var ppu = PPU{
@@ -158,7 +161,7 @@ pub const PPU = struct {
         if (x < 8 and (self.mask & 0b0000_0110) != 0b0000_0110) return;
 
         // 背景像素不为0
-        if (!self.bg_opaque[x]) return;
+        if (!self.bg_line_opaque[x]) return;
 
         // sprite 0 不为0
         if (sprite0Pixel(self, x, y) == 0) return;
@@ -174,6 +177,7 @@ pub const PPU = struct {
         // scanline 261      Pre-render 扫描线（为下一帧准备）
         self.scanline_start = false;
         self.dot += 1;
+        check0Hit(self);
 
         // 当前可见扫描线开始
         if (self.dot == 1 and self.scanline < 240) {
@@ -201,11 +205,10 @@ pub const PPU = struct {
             }
         }
 
-        check0Hit(self);
-
         // VBlank
         if (self.dot == 1 and self.scanline == 241) {
             self.status |= 0b1000_0000; // enable VBlank bit (7th bit)
+            self.controller_sampling = true;
 
             if (self.ctrl & 0b1000_0000 != 0) {
                 self.nmi_pending = true;
@@ -413,54 +416,54 @@ fn decodeTile(tile: []const u8) [8 * 8]u3 {
     return arr;
 }
 
-pub fn renderBackground(ppu: *PPU, fb: *[256 * 240]u32) void {
-    for (0..30) |tile_y| {
-        for (0..32) |tile_x| {
-            // 1. Nametalbe中找到tile编号
-            const nt_addr: u16 = 0x2000 + @as(u16, @intCast(tile_y * 32 + tile_x));
-            const tile_index = ppu.readRam(nt_addr);
+// pub fn renderBackground(ppu: *PPU, fb: *[256 * 240]u32) void {
+//     for (0..30) |tile_y| {
+//         for (0..32) |tile_x| {
+//             // 1. Nametalbe中找到tile编号
+//             const nt_addr: u16 = 0x2000 + @as(u16, @intCast(tile_y * 32 + tile_x));
+//             const tile_index = ppu.readRam(nt_addr);
 
-            // 2. PPUCTRL bit4 决定Pattern Table
-            const pattern_base: u16 = @as(u16, (ppu.ctrl >> 4) & 0x1) * 0x1000;
+//             // 2. PPUCTRL bit4 决定Pattern Table
+//             const pattern_base: u16 = @as(u16, (ppu.ctrl >> 4) & 0x1) * 0x1000;
 
-            // 3. 找到tile的16 bytes
-            const tile_addr: u16 = pattern_base + @as(u16, tile_index) * 16;
+//             // 3. 找到tile的16 bytes
+//             const tile_addr: u16 = pattern_base + @as(u16, tile_index) * 16;
 
-            var tile_arr: [16]u8 = undefined;
-            for (0..16) |i| {
-                // i是usize类型，@as不做类型检查！！！
-                tile_arr[i] = ppu.readRam(tile_addr + @as(u16, @intCast(i)));
-            }
-            const decoded_tile = decodeTile(&tile_arr);
-            var colored_tile: [64]u32 = undefined;
+//             var tile_arr: [16]u8 = undefined;
+//             for (0..16) |i| {
+//                 // i是usize类型，@as不做类型检查！！！
+//                 tile_arr[i] = ppu.readRam(tile_addr + @as(u16, @intCast(i)));
+//             }
+//             const decoded_tile = decodeTile(&tile_arr);
+//             var colored_tile: [64]u32 = undefined;
 
-            // 4. 找到属于第几快palette
-            const palette_id: u16 = @as(u16, getBackgroundPaletteID(ppu, 0, @intCast(tile_x), @intCast(tile_y)));
-            for (0..64) |i| {
-                var palette_addr: u16 = undefined;
-                if (decoded_tile[i] == 0) {
-                    palette_addr = 0;
-                } else {
-                    palette_addr = palette_id * 4 + @as(u16, decoded_tile[i]);
-                }
+//             // 4. 找到属于第几快palette
+//             const palette_id: u16 = @as(u16, getBackgroundPaletteID(ppu, 0, @intCast(tile_x), @intCast(tile_y)));
+//             for (0..64) |i| {
+//                 var palette_addr: u16 = undefined;
+//                 if (decoded_tile[i] == 0) {
+//                     palette_addr = 0;
+//                 } else {
+//                     palette_addr = palette_id * 4 + @as(u16, decoded_tile[i]);
+//                 }
 
-                const nes_color_index = ppu.palette_ram[palette_addr];
-                colored_tile[i] = NES_PALETTE[nes_color_index];
-            }
+//                 const nes_color_index = ppu.palette_ram[palette_addr];
+//                 colored_tile[i] = NES_PALETTE[nes_color_index];
+//             }
 
-            // 5. 转换成屏幕数组
-            for (0..8) |pixel_y| {
-                for (0..8) |pixel_x| {
-                    const screen_x = tile_x * 8 + pixel_x;
-                    const screen_y = tile_y * 8 + pixel_y;
-                    const framebuffer_index = screen_y * 256 + screen_x;
-                    const arr_index = pixel_y * 8 + pixel_x;
-                    fb[framebuffer_index] = colored_tile[arr_index];
-                }
-            }
-        }
-    }
-}
+//             // 5. 转换成屏幕数组
+//             for (0..8) |pixel_y| {
+//                 for (0..8) |pixel_x| {
+//                     const screen_x = tile_x * 8 + pixel_x;
+//                     const screen_y = tile_y * 8 + pixel_y;
+//                     const framebuffer_index = screen_y * 256 + screen_x;
+//                     const arr_index = pixel_y * 8 + pixel_x;
+//                     fb[framebuffer_index] = colored_tile[arr_index];
+//                 }
+//             }
+//         }
+//     }
+// }
 
 // 得到这是第几组Palette
 pub fn getBackgroundPaletteID(ppu: *const PPU, nt_base: u16, tile_x: u8, tile_y: u8) u8 {
@@ -498,6 +501,10 @@ pub fn renderSprite(ppu: *PPU, fb: *[256 * 240]u32) void {
 
         const tile_index = ppu.oam[base - 3];
         const attribute = ppu.oam[base - 2];
+
+        // attribute 的第5位为1时，显示在背景后
+        const behind_bg = (attribute & 0x20) != 0;
+
         const x = ppu.oam[base - 1];
 
         // 处理attribute
@@ -534,6 +541,7 @@ pub fn renderSprite(ppu: *PPU, fb: *[256 * 240]u32) void {
                 if (screen_x >= 256 or screen_y >= 240) continue;
 
                 const framebuffer_index = screen_y * 256 + screen_x;
+                if (behind_bg and ppu.bg_opaque[framebuffer_index]) continue;
                 fb[framebuffer_index] = NES_PALETTE[color_index];
             }
         }
@@ -549,7 +557,7 @@ pub fn renderScanline(ppu: *PPU, fb: *[256 * 240]u32, scanline: usize) void {
     var fine_x: u16 = ppu.fine_x;
     const fine_y: u16 = (ppu.v >> 12) & 0b0111;
 
-    @memset(&ppu.bg_opaque, false);
+    @memset(&ppu.bg_line_opaque, false);
 
     for (0..256) |screen_x| {
         // 当前nametable
@@ -575,9 +583,11 @@ pub fn renderScanline(ppu: *PPU, fb: *[256 * 240]u32, scanline: usize) void {
 
         if (pixel == 0) {
             palette_addr = 0;
+            ppu.bg_opaque[scanline * 256 + screen_x] = false;
         } else {
             palette_addr = palette_id * 4 + pixel;
-            ppu.bg_opaque[screen_x] = true;
+            ppu.bg_line_opaque[screen_x] = true;
+            ppu.bg_opaque[scanline * 256 + screen_x] = true;
         }
         const nes_color_index = ppu.palette_ram[palette_addr] & 0x3F;
         const colored_pixel = NES_PALETTE[nes_color_index];

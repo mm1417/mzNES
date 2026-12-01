@@ -131,6 +131,10 @@ pub const PAD_RIGHT: c_int = 14;
 pub const AXIS_LEFT_X: c_int = 0;
 pub const AXIS_LEFT_Y: c_int = 1;
 
-// FRAME CHECK
+// Frame check
 pub extern fn SDL_GetPerformanceCounter() callconv(.c) u64;
 pub extern fn SDL_GetPerformanceFrequency() callconv(.c) u64;
+
+// Frame limiter
+pub extern fn SDL_GetTicksNS() u64;
+pub extern fn SDL_DelayPrecise(ns: u64) void;
