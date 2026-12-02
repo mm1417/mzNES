@@ -12,60 +12,10 @@ const SCREEN_HEIGHT: u16 = 240;
 var framebuffer: [SCREEN_WIDTH * SCREEN_HEIGHT]u32 = undefined;
 var frame: u32 = 0;
 
-fn drawTextPattern(buf: []u32, frame_count: u32) void {
-    for (0..SCREEN_HEIGHT) |y| {
-        for (0..SCREEN_WIDTH) |x| {
-            const index = y * SCREEN_WIDTH + x;
-
-            if (((x + frame_count) / 16 + y / 16) % 2 == 0) {
-                buf[index] = 0xFFFF_0000;
-            } else {
-                buf[index] = 0xFF00_0000;
-            }
-        }
-    }
-}
-
-fn showTileMap(tile: []const u8) [64 * 512]u32 {
-    const tile_count = tile.len / 16;
-    var flat_arr: [64 * 512]u3 = undefined;
-    var color_arr: [64 * 512]u32 = undefined;
-
-    const TILE_PER_ROW = 32; // 一行32个tile
-
-    var i: usize = 0;
-    while (i < tile_count) : (i += 1) {
-        const tile_x = i % TILE_PER_ROW;
-        const tile_y = i / TILE_PER_ROW;
-
-        const lo_start = i * 16;
-        const hi_start = lo_start + 8;
-        const low_plane = tile[lo_start..hi_start];
-        const high_plane = tile[hi_start .. hi_start + 8];
-
-        for (0..8) |y| {
-            for (0..8) |x| {
-                const bit: u3 = @intCast(7 - x);
-                const lo: u1 = @truncate((low_plane[y] >> bit) & 0x1);
-                const hi: u1 = @truncate((high_plane[y] >> bit) & 0x1);
-
-                const px = tile_x * 8 + x;
-                const py = tile_y * 8 + y;
-                flat_arr[py * 256 + px] = (@as(u3, hi) << 1) | @as(u3, lo);
-            }
-        }
-    }
-
-    for (0..flat_arr.len) |v| {
-        switch (flat_arr[v]) {
-            1 => color_arr[v] = 0xFF54_5454,
-            0 => color_arr[v] = 0xFF00_0000,
-            2 => color_arr[v] = 0xFF98_9898,
-            3 => color_arr[v] = 0xFFEC_ECEC,
-            else => {},
-        }
-    }
-    return color_arr;
+fn dmaStallCycles(cpu_cycles: u64) u64 {
+    // CPU 周期数为偶数，则返回513
+    // CPU 周期数为奇数，则返回514
+    return 512 + (cpu_cycles & 1);
 }
 
 fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
@@ -238,7 +188,15 @@ pub fn main(init: std.process.Init) !void {
         const before_cycles = cpu.cycles;
         try cpu.step();
 
+        // OAM DMA stall
+        if (bus.dma_pending == true) {
+            bus.dma_pending = false;
+            const stall = dmaStallCycles(cpu.cycles);
+            cpu.cycles += stall;
+        }
+        // CPU instruction + DMA stall
         const used_cycles = cpu.cycles - before_cycles;
+
         for (0..used_cycles * 3) |_| {
             bus.ppu.step();
 

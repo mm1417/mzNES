@@ -75,16 +75,6 @@ pub const PPU = struct {
         @memset(&ppu.palette_ram, 0);
         @memset(&ppu.oam, 0);
 
-        // ===== testing =====
-        // ppu.writeRam(0x3F00, 0x0F);
-        // ppu.writeRam(0x3F01, 0x16);
-        // ppu.writeRam(0x3F02, 0x27);
-        // ppu.writeRam(0x3F03, 0x30);
-        // ppu.writeRam(0x3F05, 0x12);
-        // ppu.writeRam(0x3F06, 0x22);
-        // ppu.writeRam(0x3F07, 0x32);
-        // ===== testing =====
-
         return ppu;
     }
 
@@ -416,55 +406,6 @@ fn decodeTile(tile: []const u8) [8 * 8]u3 {
     }
     return arr;
 }
-
-// pub fn renderBackground(ppu: *PPU, fb: *[256 * 240]u32) void {
-//     for (0..30) |tile_y| {
-//         for (0..32) |tile_x| {
-//             // 1. Nametalbe中找到tile编号
-//             const nt_addr: u16 = 0x2000 + @as(u16, @intCast(tile_y * 32 + tile_x));
-//             const tile_index = ppu.readRam(nt_addr);
-
-//             // 2. PPUCTRL bit4 决定Pattern Table
-//             const pattern_base: u16 = @as(u16, (ppu.ctrl >> 4) & 0x1) * 0x1000;
-
-//             // 3. 找到tile的16 bytes
-//             const tile_addr: u16 = pattern_base + @as(u16, tile_index) * 16;
-
-//             var tile_arr: [16]u8 = undefined;
-//             for (0..16) |i| {
-//                 // i是usize类型，@as不做类型检查！！！
-//                 tile_arr[i] = ppu.readRam(tile_addr + @as(u16, @intCast(i)));
-//             }
-//             const decoded_tile = decodeTile(&tile_arr);
-//             var colored_tile: [64]u32 = undefined;
-
-//             // 4. 找到属于第几快palette
-//             const palette_id: u16 = @as(u16, getBackgroundPaletteID(ppu, 0, @intCast(tile_x), @intCast(tile_y)));
-//             for (0..64) |i| {
-//                 var palette_addr: u16 = undefined;
-//                 if (decoded_tile[i] == 0) {
-//                     palette_addr = 0;
-//                 } else {
-//                     palette_addr = palette_id * 4 + @as(u16, decoded_tile[i]);
-//                 }
-
-//                 const nes_color_index = ppu.palette_ram[palette_addr];
-//                 colored_tile[i] = NES_PALETTE[nes_color_index];
-//             }
-
-//             // 5. 转换成屏幕数组
-//             for (0..8) |pixel_y| {
-//                 for (0..8) |pixel_x| {
-//                     const screen_x = tile_x * 8 + pixel_x;
-//                     const screen_y = tile_y * 8 + pixel_y;
-//                     const framebuffer_index = screen_y * 256 + screen_x;
-//                     const arr_index = pixel_y * 8 + pixel_x;
-//                     fb[framebuffer_index] = colored_tile[arr_index];
-//                 }
-//             }
-//         }
-//     }
-// }
 
 // 得到这是第几组Palette
 pub fn getBackgroundPaletteID(ppu: *const PPU, nt_base: u16, tile_x: u8, tile_y: u8) u8 {

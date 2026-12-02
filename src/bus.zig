@@ -11,6 +11,7 @@ pub const Bus = struct {
     ppu: ppu_mod.PPU,
     controller: controller_mod.Controller,
     cartridge: *const cartridge_mod.Cartridge,
+    dma_pending: bool = false,
 
     pub fn init(ctrd: *const cartridge_mod.Cartridge) Bus {
         return Bus{
@@ -85,5 +86,7 @@ pub const Bus = struct {
             self.ppu.oam[self.ppu.oam_addr] = data;
             self.ppu.oam_addr +%= 1;
         }
+
+        self.dma_pending = true;
     }
 };

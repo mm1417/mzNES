@@ -3,6 +3,7 @@ const bus_mod = @import("bus.zig");
 const cpu_mod = @import("cpu.zig");
 const ppu_mod = @import("ppu.zig");
 const cartridge = @import("cartridge.zig");
+const apu_mod = @import("apu.zig");
 
 test "official instruction" {
     // create allocator
@@ -235,4 +236,17 @@ test "ppu loopy" {
     bus.write(0x2006, 0x00);
 
     try std.testing.expectEqual(@as(u16, 0x3F00), bus.ppu.v);
+}
+
+test "apu pulse" {
+    var pulse = apu_mod.Pulse{
+        .duty = 2,
+        .timer_period = 3,
+    };
+
+    for (0..9) |_| {
+        pulse.clockTimer();
+        const result = pulse.output();
+        std.debug.print("{d}\n", .{result});
+    }
 }
