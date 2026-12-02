@@ -208,6 +208,7 @@ pub const PPU = struct {
         // VBlank
         if (self.dot == 1 and self.scanline == 241) {
             self.status |= 0b1000_0000; // enable VBlank bit (7th bit)
+            // 进入VBlank，NMI之前开始采样手柄输入
             self.controller_sampling = true;
 
             if (self.ctrl & 0b1000_0000 != 0) {

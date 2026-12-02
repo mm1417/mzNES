@@ -222,6 +222,7 @@ pub fn main(init: std.process.Init) !void {
         // ----- collect buttons -----
         if (bus.ppu.controller_sampling == true) {
             var event: sdl.SDL_Event = undefined;
+            // SDL_PollEvent 函数如果每个CPU周期都执行的话，链接手柄后会严重影响FPS！！！
             while (sdl.SDL_PollEvent(&event)) {
                 if (event.type == sdl.SDL_EVENT_QUIT) {
                     running = false;

@@ -1,0 +1,1 @@
+pub const APU = struct {};
