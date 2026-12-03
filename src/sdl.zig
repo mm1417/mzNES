@@ -2,9 +2,13 @@ pub const SDL_Window = opaque {};
 pub const SDL_Renderer = opaque {};
 pub const SDL_Texture = opaque {};
 pub const SDL_Gamepad = opaque {};
+pub const SDL_AudioStream = opaque {};
 
 pub const SDL_INIT_GAMEPAD: u32 = 0x0000_2000;
-pub const SDL_INIT_VIDEO: u32 = 0x20;
+pub const SDL_INIT_VIDEO: u32 = 0x0000_0020;
+pub const SDL_INIT_AUDIO: u32 = 0x0000_0010;
+pub const SDL_AUDIO_F32: c_int = 0x8120; // 小端F32格式
+pub const SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK: u32 = 0xFFFFFFFF;
 
 pub extern fn SDL_Init(flags: u32) bool;
 pub extern fn SDL_Quit() void;
@@ -138,3 +142,31 @@ pub extern fn SDL_GetPerformanceFrequency() callconv(.c) u64;
 // Frame limiter
 pub extern fn SDL_GetTicksNS() u64;
 pub extern fn SDL_DelayPrecise(ns: u64) void;
+
+// ----- Audio system -----
+pub const SDL_AudioSpec = extern struct {
+    format: c_int,
+    channels: c_int,
+    freq: c_int,
+};
+
+pub extern fn SDL_OpenAudioDeviceStream(
+    devid: u32,
+    spec: *const SDL_AudioSpec,
+    callback: ?*const anyopaque,
+    userdata: ?*anyopaque,
+) ?*SDL_AudioStream;
+
+pub extern fn SDL_ResumeAudioStreamDevice(
+    stream: *SDL_AudioStream,
+) bool;
+
+pub extern fn SDL_PutAudioStreamData(
+    stream: *SDL_AudioStream,
+    buf: *const anyopaque,
+    len: c_int,
+) bool;
+
+pub extern fn SDL_DestroyAudioStream(
+    stream: *SDL_AudioStream,
+) void;

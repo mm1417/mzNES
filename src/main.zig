@@ -2,12 +2,16 @@ const std = @import("std");
 const bus_mod = @import("bus.zig");
 const cpu_mod = @import("cpu.zig");
 const ppu_mod = @import("ppu.zig");
+const apu_mod = @import("apu.zig");
 const sdl = @import("sdl.zig");
 const cartridge = @import("cartridge.zig");
 const btn_mod = @import("controller.zig");
 
 const SCREEN_WIDTH: u16 = 256;
 const SCREEN_HEIGHT: u16 = 240;
+
+const CPU_HZ: u64 = 1_789_773;
+const SAMPLE_RATE: u64 = 48_000;
 
 var framebuffer: [SCREEN_WIDTH * SCREEN_HEIGHT]u32 = undefined;
 var frame: u32 = 0;
@@ -75,6 +79,16 @@ fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
     return buttons;
 }
 
+fn testPulseSample(apu: *const apu_mod.APU) f32 {
+    if (!apu.pulse1.enable or apu.pulse1.timer_period < 8)
+        return 0.0;
+
+    return if (apu.pulse1.output() != 0)
+        0.22
+    else
+        -0.22;
+}
+
 // ======== MAIN ========
 pub fn main(init: std.process.Init) !void {
     var cart = try cartridge.loadCartridge(init.io, init.gpa, "roms/SMB.nes");
@@ -92,7 +106,7 @@ pub fn main(init: std.process.Init) !void {
     // ----- test -----
 
     // ======== 初始化SDL ========
-    if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO | sdl.SDL_INIT_GAMEPAD)) {
+    if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO | sdl.SDL_INIT_GAMEPAD | sdl.SDL_INIT_AUDIO)) {
         return error.SDLInitFailed;
     }
     defer sdl.SDL_Quit();
@@ -139,6 +153,70 @@ pub fn main(init: std.process.Init) !void {
     const FRAME_TIME_NS: u64 = NS_PER_SECOND / TARGET_FPS;
 
     var next_frame_time = sdl.SDL_GetTicksNS() + FRAME_TIME_NS;
+
+    // 创建AudioStream
+    const spec = sdl.SDL_AudioSpec{
+        .format = sdl.SDL_AUDIO_F32,
+        .channels = 1,
+        .freq = 48000,
+    };
+
+    const stream = sdl.SDL_OpenAudioDeviceStream(
+        sdl.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+        &spec,
+        null,
+        null,
+    ) orelse return error.AudioOpenFailed;
+
+    defer sdl.SDL_DestroyAudioStream(stream);
+
+    if (!sdl.SDL_ResumeAudioStreamDevice(stream)) {
+        return error.AudioResumeFailed;
+    }
+
+    // apu test
+    // 配置 Pulse 1：约 440 Hz
+    bus.apu.write(0x4015, 0x01);
+    bus.apu.write(0x4000, 0xBF);
+    bus.apu.write(0x4001, 0x00);
+    bus.apu.write(0x4002, 0xFD);
+    bus.apu.write(0x4003, 0x00);
+
+    var accumulator: u64 = 0;
+
+    // 60帧测试，每帧给约 29830 个 CPU cycles
+    for (0..240) |_| {
+        var samples: [1024]f32 = undefined;
+        var sample_count: usize = 0;
+
+        for (0..29_830) |_| {
+            bus.apu.step();
+
+            accumulator += SAMPLE_RATE;
+
+            if (accumulator >= CPU_HZ) {
+                accumulator -= CPU_HZ;
+
+                samples[sample_count] = testPulseSample(&bus.apu);
+                sample_count += 1;
+            }
+        }
+
+        const bytes = std.mem.sliceAsBytes(
+            samples[0..sample_count],
+        );
+
+        if (!sdl.SDL_PutAudioStreamData(
+            stream,
+            @ptrCast(bytes.ptr),
+            @intCast(bytes.len),
+        )) {
+            return error.AudioQueueFailed;
+        }
+
+        // 独立测试模式：按约60Hz送出数据
+        sdl.SDL_DelayPrecise(16_666_667);
+    }
 
     // -------- 枚举手柄 --------
     var gamepad: ?*sdl.SDL_Gamepad = null;

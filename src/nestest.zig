@@ -250,3 +250,27 @@ test "apu pulse" {
         std.debug.print("{d}\n", .{result});
     }
 }
+
+test "apu_pulse1" {
+    // create allocator
+    const allocator = std.testing.allocator;
+    // create IO
+    var threaded: std.Io.Threaded = .init(allocator, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    var cart = try cartridge.loadCartridge(io, allocator, "roms/SMB.nes");
+    defer cart.deinit(allocator);
+    var bus = bus_mod.Bus.init(&cart);
+
+    bus.write(0x4015, 0x01);
+    bus.write(0x4000, 0xBF);
+    bus.write(0x4002, 0xFD);
+    bus.write(0x4003, 0x00);
+
+    try std.testing.expectEqual(true, bus.apu.pulse1.enable);
+    try std.testing.expectEqual(@as(u2, 2), bus.apu.pulse1.duty);
+    try std.testing.expectEqual(@as(u8, 15), bus.apu.pulse1.volume);
+    try std.testing.expectEqual(true, bus.apu.pulse1.constant_volume);
+    try std.testing.expectEqual(@as(u16, 253), bus.apu.pulse1.timer_period);
+}

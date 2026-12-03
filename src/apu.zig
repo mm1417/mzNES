@@ -5,13 +5,100 @@ pub const DUTY_TABLE = [4][8]u8{
     .{ 1, 0, 0, 1, 1, 1, 1, 1 }, // 75%
 };
 
+pub const LENGTH_TALBE = [32]u8{
+    0x0A, 0xFE, 0x14, 0x02, 0x28, 0x04, 0x50, 0x06,
+    0xA0, 0x08, 0x3C, 0x0A, 0x0E, 0x0C, 0x1A, 0x0E,
+    0x0C, 0x10, 0x18, 0x12, 0x30, 0x14, 0x60, 0x16,
+    0xC0, 0x18, 0x48, 0x1A, 0x10, 0x1C, 0x20, 0x1E,
+};
+
+pub const APU = struct {
+    pulse1: Pulse = .{},
+    pulse2: Pulse = .{},
+    cpu_phase: bool = false,
+
+    // Frame counter，所有声道的节拍器
+    frame_cycle: u32 = 0,
+    frame_mode_5: bool = false,
+    frame_irq_inhibit: bool = false,
+    frame_irq_pending: bool = false,
+
+    pub fn write(self: *APU, addr: u16, value: u8) void {
+        switch (addr) {
+            0x4000...0x4003 => self.pulse1.write(addr, value),
+            0x4015 => {
+                self.pulse1.enable = value & 0x01 != 0;
+
+                if (!self.pulse1.enable) {
+                    self.pulse1.length_counter = 0;
+                }
+            },
+
+            0x4017 => {},
+
+            else => {},
+        }
+    }
+
+    pub fn step(self: *APU) void {
+        // 每2个CPU周期推进一次pulse timer
+        self.cpu_phase = !self.cpu_phase;
+        if (self.cpu_phase) {
+            self.pulse1.clockTimer();
+        }
+    }
+};
+
 pub const Pulse = struct {
-    // timer每连个cpu cycles更新一次，每当timer倒数到0，
+    // timer每2个cpu cycles更新一次，每当timer倒数到0，
     // 就重新装载timer_period，并让sequence_step前进一步
     duty: u2 = 0, // 决定4种波形
     sequence_step: u3 = 0, // 代表当前播放第几个位置（0 - 7）
     timer_period: u16 = 0, // 决定每一步持续多久
     timer_counter: u16 = 0, // 倒数计时器
+
+    volume: u8 = 0,
+    constant_volume: bool = false,
+    length_halt: bool = false,
+    enable: bool = false,
+
+    sweep_register: u8 = 0,
+
+    // 和envelope并列的单元
+    length_counter: u8 = 0,
+
+    // envelope
+    envelope_start: bool = false,
+    envelope_divider: u8 = 0,
+    envelope_decay: u8 = 0,
+
+    pub fn clockEnvelope(self: *Pulse) void {
+        if (self.envelope_start) {
+            self.envelope_start = false;
+            self.envelope_decay = 15;
+            self.envelope_divider = self.volume; // volume 和 divider 公用4个bit
+            return;
+        }
+
+        if (self.envelope_divider > 0) {
+            self.envelope_divider -= 1;
+            return;
+        }
+
+        self.envelope_divider = self.volume;
+
+        if (self.envelope_decay > 0) {
+            self.envelope_decay -= 1;
+        } else if (self.length_halt) { // length_halt开启时，envelope为loop模式
+            self.envelope_decay = 15;
+        }
+    }
+
+    pub fn clockLength(self: *Pulse) void {
+        if (!self.length_halt and self.length_counter > 0) {
+            self.length_counter -= 1;
+        }
+    }
 
     // 每两个 CPU cycles 调用一次
     pub fn clockTimer(self: *Pulse) void {
@@ -28,9 +115,57 @@ pub const Pulse = struct {
 
     // 返回当前的波形高低电平
     pub fn output(self: *const Pulse) u8 {
-        // T < 8 Pulse会静音或产生超声波
-        if (self.timer_period < 8) return 0;
+        if (self.enable != true) return 0;
+        if (self.length_counter == 0) return 0;
+        if (self.timer_period < 8) return 0; // T < 8 Pulse会静音或产生超声波
 
-        return DUTY_TABLE[self.duty][self.sequence_step];
+        const level = DUTY_TABLE[self.duty][self.sequence_step];
+
+        if (level == 0) return 0;
+
+        return if (self.constant_volume)
+            self.volume
+        else
+            self.envelope_decay;
+    }
+
+    pub fn write(self: *Pulse, addr: u16, value: u8) void {
+        switch (addr) {
+            // DDLV_CCCC
+            0x4000 => {
+                self.duty = @truncate(value >> 6);
+                self.length_halt = value & 0b0010_0000 != 0;
+                self.constant_volume = value & 0b0001_0000 != 0;
+                self.volume = value & 0x0F;
+            },
+
+            // Sweep unit, EPPP NSSS
+            0x4001 => {
+                self.sweep_register = value;
+            },
+
+            // TTTT TTTT
+            0x4002 => {
+                self.timer_period =
+                    (self.timer_period & 0x0700) |
+                    @as(u16, value);
+            },
+
+            //LLLL LTTT
+            0x4003 => {
+                self.timer_period =
+                    (self.timer_period & 0x00FF) |
+                    (@as(u16, value & 0x07) << 8);
+
+                self.sequence_step = 0;
+                self.envelope_start = true;
+
+                if (self.enable) {
+                    self.length_counter = LENGTH_TALBE[value >> 3];
+                }
+            },
+
+            else => {},
+        }
     }
 };

@@ -1,6 +1,7 @@
 const memory_mod = @import("memory.zig");
 const cartridge_mod = @import("cartridge.zig");
 const ppu_mod = @import("ppu.zig");
+const apu_mod = @import("apu.zig");
 const controller_mod = @import("controller.zig");
 
 const ADDR_MASK: u16 = 0x07FF;
@@ -9,14 +10,16 @@ const PPU_REG_MASK: u16 = 0x2007; // 8bytes
 pub const Bus = struct {
     ram: memory_mod.Memory,
     ppu: ppu_mod.PPU,
+    apu: apu_mod.APU,
     controller: controller_mod.Controller,
     cartridge: *const cartridge_mod.Cartridge,
     dma_pending: bool = false,
 
     pub fn init(ctrd: *const cartridge_mod.Cartridge) Bus {
         return Bus{
-            .ram = memory_mod.Memory.init(),
-            .ppu = ppu_mod.PPU.init(ctrd),
+            .ram = .init(),
+            .ppu = .init(ctrd),
+            .apu = .{},
             .controller = .{},
             .cartridge = ctrd,
         };
@@ -58,16 +61,16 @@ pub const Bus = struct {
             // PPU registers with mirrors
             0x2000...0x3FFF => self.ppu.cpuWrite(addr & PPU_REG_MASK, value),
 
+            // APU/IO
+            0x4000...0x4013 => self.apu.write(addr, value),
+            0x4015 => self.apu.write(addr, value),
+            0x4017 => {},
+
             // OAM DMA, excluded it from APU/IO range
             0x4014 => self.oamDMA(value),
 
             // All controller input
             0x4016 => self.controller.write(value),
-
-            // APU/IO
-            0x4000...0x4013 => {},
-            0x4015 => {},
-            0x4017 => {},
 
             // disabled/test
             0x4018...0x401F => {},
