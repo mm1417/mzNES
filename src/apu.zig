@@ -23,6 +23,54 @@ pub const APU = struct {
     frame_irq_inhibit: bool = false,
     frame_irq_pending: bool = false,
 
+    pub fn clockQuarter(self: *APU) void {
+        self.pulse1.clockEnvelope();
+    }
+
+    pub fn clockHalf(self: *APU) void {
+        self.pulse1.clockLength();
+        self.pulse1.clockSweep();
+    }
+
+    pub fn clockFrameCounter(self: *APU) void {
+        self.frame_cycle += 1;
+
+        if (!self.frame_mode_5) {
+            // 4-step
+            switch (self.frame_cycle) {
+                7457, 22371 => self.clockQuarter(),
+                14913 => {
+                    self.clockHalf();
+                    self.clockQuarter();
+                },
+                29829 => {
+                    self.clockHalf();
+                    self.clockQuarter();
+
+                    if (!self.frame_irq_inhibit) {
+                        self.frame_irq_pending = true;
+                    }
+
+                    self.frame_cycle = 0;
+                },
+                else => {},
+            }
+        } else {
+            // 5-step
+            switch (self.frame_cycle) {
+                7457, 22371 => self.clockQuarter(),
+                14913, 37281 => {
+                    self.clockHalf();
+                    self.clockQuarter();
+                },
+                else => {},
+            }
+            if (self.frame_cycle >= 37281) {
+                self.frame_cycle = 0;
+            }
+        }
+    }
+
     pub fn write(self: *APU, addr: u16, value: u8) void {
         switch (addr) {
             0x4000...0x4003 => self.pulse1.write(addr, value),
@@ -34,7 +82,21 @@ pub const APU = struct {
                 }
             },
 
-            0x4017 => {},
+            0x4017 => {
+                self.frame_mode_5 = (value & 0b1000_0000) != 0;
+                self.frame_irq_inhibit = (value & 0b0100_0000) != 0;
+                self.frame_cycle = 0;
+
+                if (self.frame_irq_inhibit) {
+                    self.frame_irq_pending = false;
+                }
+
+                // 如果是5 step，立即clock
+                if (self.frame_mode_5) {
+                    self.clockQuarter();
+                    self.clockHalf();
+                }
+            },
 
             else => {},
         }
@@ -46,6 +108,9 @@ pub const APU = struct {
         if (self.cpu_phase) {
             self.pulse1.clockTimer();
         }
+
+        // 每个CPU周期都推进
+        self.clockFrameCounter();
     }
 };
 
@@ -71,6 +136,10 @@ pub const Pulse = struct {
     envelope_start: bool = false,
     envelope_divider: u8 = 0,
     envelope_decay: u8 = 0,
+
+    pub fn clockSweep(self: *Pulse) void {
+        _ = self;
+    }
 
     pub fn clockEnvelope(self: *Pulse) void {
         if (self.envelope_start) {

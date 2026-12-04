@@ -79,14 +79,16 @@ fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
     return buttons;
 }
 
-fn testPulseSample(apu: *const apu_mod.APU) f32 {
-    if (!apu.pulse1.enable or apu.pulse1.timer_period < 8)
-        return 0.0;
+fn pulseSample(apu: *const apu_mod.APU) f32 {
+    const level = apu.pulse1.output();
 
-    return if (apu.pulse1.output() != 0)
-        0.22
-    else
-        -0.22;
+    if (level == 0) return 0.0;
+
+    // 当前是单通道线性混音近似
+    const normalized =
+        @as(f32, @floatFromInt(level)) / 15.0;
+
+    return normalized * 0.12;
 }
 
 // ======== MAIN ========
@@ -176,11 +178,21 @@ pub fn main(init: std.process.Init) !void {
 
     // apu test
     // 配置 Pulse 1：约 440 Hz
+    // bus.apu.write(0x4015, 0x01);
+    // bus.apu.write(0x4000, 0xBF);
+    // bus.apu.write(0x4001, 0x00);
+    // bus.apu.write(0x4002, 0xFD);
+    // bus.apu.write(0x4003, 0x00);
+
+    // bus.apu.write(0x4015, 0x01);
+    // bus.apu.write(0x4000, 0x9F); // 50% Duty, constant volume 15
+    // bus.apu.write(0x4002, 0xFD);
+    // bus.apu.write(0x4003, 0x00); // Length = 10
+
     bus.apu.write(0x4015, 0x01);
-    bus.apu.write(0x4000, 0xBF);
-    bus.apu.write(0x4001, 0x00);
+    bus.apu.write(0x4000, 0x80); // 50% Duty, envelope period = 0
     bus.apu.write(0x4002, 0xFD);
-    bus.apu.write(0x4003, 0x00);
+    bus.apu.write(0x4003, 0x08); // Length = 254
 
     var accumulator: u64 = 0;
 
@@ -197,7 +209,7 @@ pub fn main(init: std.process.Init) !void {
             if (accumulator >= CPU_HZ) {
                 accumulator -= CPU_HZ;
 
-                samples[sample_count] = testPulseSample(&bus.apu);
+                samples[sample_count] = pulseSample(&bus.apu);
                 sample_count += 1;
             }
         }
@@ -274,12 +286,15 @@ pub fn main(init: std.process.Init) !void {
         }
         // CPU instruction + DMA stall
         const used_cycles = cpu.cycles - before_cycles;
+        for (0..used_cycles) |_| {
+            bus.apu.step();
 
-        for (0..used_cycles * 3) |_| {
-            bus.ppu.step();
+            for (0..3) |_| {
+                bus.ppu.step();
 
-            if (bus.ppu.scanline_start) {
-                ppu_mod.renderScanline(&bus.ppu, &framebuffer, @intCast(bus.ppu.scanline));
+                if (bus.ppu.scanline_start) {
+                    ppu_mod.renderScanline(&bus.ppu, &framebuffer, @intCast(bus.ppu.scanline));
+                }
             }
         }
 
@@ -288,11 +303,15 @@ pub fn main(init: std.process.Init) !void {
             const nmi_before = cpu.cycles;
             cpu.handleNmi();
             const nmi_used = cpu.cycles - nmi_before;
-            for (0..nmi_used * 3) |_| {
-                bus.ppu.step();
+            for (0..nmi_used) |_| {
+                bus.apu.step();
 
-                if (bus.ppu.scanline_start) {
-                    ppu_mod.renderScanline(&bus.ppu, &framebuffer, @intCast(bus.ppu.scanline));
+                for (0..3) |_| {
+                    bus.ppu.step();
+
+                    if (bus.ppu.scanline_start) {
+                        ppu_mod.renderScanline(&bus.ppu, &framebuffer, @intCast(bus.ppu.scanline));
+                    }
                 }
             }
         }

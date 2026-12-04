@@ -274,3 +274,51 @@ test "apu_pulse1" {
     try std.testing.expectEqual(true, bus.apu.pulse1.constant_volume);
     try std.testing.expectEqual(@as(u16, 253), bus.apu.pulse1.timer_period);
 }
+
+test "pulse_envelope_decay" {
+    var pulse = apu_mod.Pulse{
+        .enable = true,
+        .volume = 0,
+        .constant_volume = false,
+        .envelope_start = true,
+    };
+
+    pulse.clockEnvelope();
+    try std.testing.expectEqual(@as(u8, 15), pulse.envelope_decay);
+
+    pulse.clockEnvelope();
+    try std.testing.expectEqual(@as(u8, 14), pulse.envelope_decay);
+}
+
+test "pulse_length_counter" {
+    var pulse = apu_mod.Pulse{
+        .enable = true,
+        .length_counter = 3,
+        .length_halt = false,
+    };
+
+    pulse.clockLength();
+    pulse.clockLength();
+    pulse.clockLength();
+    try std.testing.expectEqual(@as(u8, 0), pulse.length_counter);
+}
+
+test "APU_frame_counter" {
+    var apu = apu_mod.APU{};
+
+    apu.pulse1.enable = true;
+    apu.pulse1.volume = 0;
+    apu.pulse1.envelope_start = true;
+    apu.pulse1.length_counter = 10;
+
+    for (0..7457) |_| {
+        apu.step();
+    }
+    try std.testing.expectEqual(@as(u8, 15), apu.pulse1.envelope_decay);
+    try std.testing.expectEqual(@as(u8, 10), apu.pulse1.length_counter);
+
+    for (0..7456) |_| {
+        apu.step();
+    }
+    try std.testing.expectEqual(@as(u8, 9), apu.pulse1.length_counter);
+}

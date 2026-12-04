@@ -64,7 +64,7 @@ pub const Bus = struct {
             // APU/IO
             0x4000...0x4013 => self.apu.write(addr, value),
             0x4015 => self.apu.write(addr, value),
-            0x4017 => {},
+            0x4017 => self.apu.write(addr, value),
 
             // OAM DMA, excluded it from APU/IO range
             0x4014 => self.oamDMA(value),
