@@ -322,3 +322,68 @@ test "APU_frame_counter" {
     }
     try std.testing.expectEqual(@as(u8, 9), apu.pulse1.length_counter);
 }
+
+test "Pulse_sweep_negate_difference" {
+    var p1 = apu_mod.Pulse{
+        .channel = 1,
+        .timer_period = 400,
+        .sweep_negate = true,
+        .sweep_shift = 2,
+    };
+
+    var p2 = apu_mod.Pulse{
+        .channel = 2,
+        .timer_period = 400,
+        .sweep_negate = true,
+        .sweep_shift = 2,
+    };
+
+    try std.testing.expectEqual(
+        @as(i32, 299),
+        p1.sweepTargetTimer(),
+    );
+
+    try std.testing.expectEqual(
+        @as(i32, 300),
+        p2.sweepTargetTimer(),
+    );
+}
+
+test "Pulse_sweep_changes_timer" {
+    var pulse = apu_mod.Pulse{
+        .channel = 2,
+        .timer_period = 400,
+        .sweep_enable = true,
+        .sweep_negate = true,
+        .sweep_shift = 2,
+    };
+
+    pulse.clockSweep();
+
+    try std.testing.expectEqual(
+        @as(u16, 300),
+        pulse.timer_period,
+    );
+}
+
+test "Two_independent_pulse_channels" {
+    var apu = apu_mod.APU{};
+
+    apu.write(0x4015, 0x03);
+
+    apu.write(0x4002, 0xFD);
+    apu.write(0x4003, 0x00);
+
+    apu.write(0x4006, 0x52);
+    apu.write(0x4007, 0x01);
+
+    try std.testing.expectEqual(
+        @as(u16, 253),
+        apu.pulse1.timer_period,
+    );
+
+    try std.testing.expectEqual(
+        @as(u16, 338),
+        apu.pulse2.timer_period,
+    );
+}

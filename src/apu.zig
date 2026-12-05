@@ -13,8 +13,8 @@ pub const LENGTH_TALBE = [32]u8{
 };
 
 pub const APU = struct {
-    pulse1: Pulse = .{},
-    pulse2: Pulse = .{},
+    pulse1: Pulse = .{ .channel = 1 },
+    pulse2: Pulse = .{ .channel = 2 },
     cpu_phase: bool = false,
 
     // Frame counter，所有声道的节拍器
@@ -25,11 +25,15 @@ pub const APU = struct {
 
     pub fn clockQuarter(self: *APU) void {
         self.pulse1.clockEnvelope();
+        self.pulse2.clockEnvelope();
     }
 
     pub fn clockHalf(self: *APU) void {
         self.pulse1.clockLength();
+        self.pulse2.clockLength();
+
         self.pulse1.clockSweep();
+        self.pulse2.clockSweep();
     }
 
     pub fn clockFrameCounter(self: *APU) void {
@@ -73,12 +77,26 @@ pub const APU = struct {
 
     pub fn write(self: *APU, addr: u16, value: u8) void {
         switch (addr) {
-            0x4000...0x4003 => self.pulse1.write(addr, value),
+            0x4000...0x4003 => {
+                const reg: u2 = @truncate(addr - 0x4000);
+                self.pulse1.write(reg, value);
+            },
+
+            0x4004...0x4007 => {
+                const reg: u2 = @truncate(addr - 0x4004);
+                self.pulse2.write(reg, value);
+            },
+
             0x4015 => {
                 self.pulse1.enable = value & 0x01 != 0;
+                self.pulse2.enable = value & 0x02 != 0;
 
                 if (!self.pulse1.enable) {
                     self.pulse1.length_counter = 0;
+                }
+
+                if (!self.pulse2.enable) {
+                    self.pulse2.length_counter = 0;
                 }
             },
 
@@ -107,6 +125,7 @@ pub const APU = struct {
         self.cpu_phase = !self.cpu_phase;
         if (self.cpu_phase) {
             self.pulse1.clockTimer();
+            self.pulse2.clockTimer();
         }
 
         // 每个CPU周期都推进
@@ -127,7 +146,15 @@ pub const Pulse = struct {
     length_halt: bool = false,
     enable: bool = false,
 
-    sweep_register: u8 = 0,
+    // sweep
+    channel: u8 = 1, // 1 or 2
+    sweep_enable: bool = false,
+    sweep_negate: bool = false,
+    sweep_shift: u3 = 0,
+    sweep_period: u8 = 0, // period 是 divider的重装值
+
+    sweep_divider: u8 = 0,
+    sweep_reload: bool = false,
 
     // 和envelope并列的单元
     length_counter: u8 = 0,
@@ -137,8 +164,44 @@ pub const Pulse = struct {
     envelope_divider: u8 = 0,
     envelope_decay: u8 = 0,
 
+    pub fn sweepTargetTimer(self: *const Pulse) i32 {
+        const period: i32 = @intCast(self.timer_period);
+        const change: i32 = period >> self.sweep_shift;
+
+        if (self.sweep_negate) {
+            const extra: i32 =
+                if (self.channel == 1) 1 else 0;
+            return period - change - extra;
+        }
+
+        return period + change;
+    }
+
+    fn sweepMuted(self: *const Pulse) bool {
+        // T < 8 Pulse会静音或产生超声波
+        if (self.timer_period < 8) return true;
+
+        const result = self.sweepTargetTimer();
+        return result < 0 or result > 0x07FF;
+    }
+
     pub fn clockSweep(self: *Pulse) void {
-        _ = self;
+        if (self.sweep_divider == 0) {
+            if (self.sweep_enable and self.sweep_shift != 0 and !self.sweepMuted()) {
+                const target = self.sweepTargetTimer();
+
+                if (target >= 0 and target <= 0x07FF) {
+                    self.timer_period = @intCast(target);
+                }
+            }
+        }
+
+        if (self.sweep_divider == 0 or self.sweep_reload) {
+            self.sweep_divider = self.sweep_period;
+            self.sweep_reload = false;
+        } else {
+            self.sweep_divider -= 1;
+        }
     }
 
     pub fn clockEnvelope(self: *Pulse) void {
@@ -186,7 +249,7 @@ pub const Pulse = struct {
     pub fn output(self: *const Pulse) u8 {
         if (self.enable != true) return 0;
         if (self.length_counter == 0) return 0;
-        if (self.timer_period < 8) return 0; // T < 8 Pulse会静音或产生超声波
+        if (self.sweepMuted()) return 0;
 
         const level = DUTY_TABLE[self.duty][self.sequence_step];
 
@@ -198,10 +261,10 @@ pub const Pulse = struct {
             self.envelope_decay;
     }
 
-    pub fn write(self: *Pulse, addr: u16, value: u8) void {
-        switch (addr) {
+    pub fn write(self: *Pulse, reg: u2, value: u8) void {
+        switch (reg) {
             // DDLV_CCCC
-            0x4000 => {
+            0 => {
                 self.duty = @truncate(value >> 6);
                 self.length_halt = value & 0b0010_0000 != 0;
                 self.constant_volume = value & 0b0001_0000 != 0;
@@ -209,19 +272,23 @@ pub const Pulse = struct {
             },
 
             // Sweep unit, EPPP NSSS
-            0x4001 => {
-                self.sweep_register = value;
+            1 => {
+                self.sweep_enable = value & 0b1000_0000 != 0;
+                self.sweep_period = (value & 0b0111_0000) >> 4;
+                self.sweep_negate = value & 0b0000_1000 != 0;
+                self.sweep_shift = @intCast(value & 0b0000_0111);
+                self.sweep_reload = true;
             },
 
             // TTTT TTTT
-            0x4002 => {
+            2 => {
                 self.timer_period =
                     (self.timer_period & 0x0700) |
                     @as(u16, value);
             },
 
             //LLLL LTTT
-            0x4003 => {
+            3 => {
                 self.timer_period =
                     (self.timer_period & 0x00FF) |
                     (@as(u16, value & 0x07) << 8);
@@ -233,8 +300,6 @@ pub const Pulse = struct {
                     self.length_counter = LENGTH_TALBE[value >> 3];
                 }
             },
-
-            else => {},
         }
     }
 };

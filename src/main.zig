@@ -80,15 +80,10 @@ fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
 }
 
 fn pulseSample(apu: *const apu_mod.APU) f32 {
-    const level = apu.pulse1.output();
+    const p1 = @as(f32, @floatFromInt(apu.pulse1.output()));
+    const p2 = @as(f32, @floatFromInt(apu.pulse2.output()));
 
-    if (level == 0) return 0.0;
-
-    // 当前是单通道线性混音近似
-    const normalized =
-        @as(f32, @floatFromInt(level)) / 15.0;
-
-    return normalized * 0.12;
+    return (p1 + p2) / 30.0 * 0.15;
 }
 
 // ======== MAIN ========
@@ -157,6 +152,12 @@ pub fn main(init: std.process.Init) !void {
     var next_frame_time = sdl.SDL_GetTicksNS() + FRAME_TIME_NS;
 
     // 创建AudioStream
+    if (sdl.SDL_GetAudioDeviceName(sdl.SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)) |name| {
+        std.debug.print("Audio device: {s}\n", .{
+            std.mem.span(name),
+        });
+    }
+
     const spec = sdl.SDL_AudioSpec{
         .format = sdl.SDL_AUDIO_F32,
         .channels = 1,
@@ -168,31 +169,44 @@ pub fn main(init: std.process.Init) !void {
         &spec,
         null,
         null,
-    ) orelse return error.AudioOpenFailed;
+    ) orelse {
+        std.debug.print(
+            "Audio open failed: {s}\n",
+            .{std.mem.span(sdl.SDL_GetError())},
+        );
+        return error.AudioOpenFailed;
+    };
 
     defer sdl.SDL_DestroyAudioStream(stream);
 
     if (!sdl.SDL_ResumeAudioStreamDevice(stream)) {
+        std.debug.print(
+            "Audio resume failed: {s}\n",
+            .{std.mem.span(sdl.SDL_GetError())},
+        );
         return error.AudioResumeFailed;
     }
 
+    std.debug.print(
+        "Audio paused: {any}\n",
+        .{sdl.SDL_AudioStreamDevicePaused(stream)},
+    );
+
     // apu test
-    // 配置 Pulse 1：约 440 Hz
-    // bus.apu.write(0x4015, 0x01);
-    // bus.apu.write(0x4000, 0xBF);
-    // bus.apu.write(0x4001, 0x00);
-    // bus.apu.write(0x4002, 0xFD);
-    // bus.apu.write(0x4003, 0x00);
+    // Enable Pulse 1 and Pulse 2
+    bus.apu.write(0x4015, 0x03);
 
-    // bus.apu.write(0x4015, 0x01);
-    // bus.apu.write(0x4000, 0x9F); // 50% Duty, constant volume 15
-    // bus.apu.write(0x4002, 0xFD);
-    // bus.apu.write(0x4003, 0x00); // Length = 10
-
-    bus.apu.write(0x4015, 0x01);
-    bus.apu.write(0x4000, 0x80); // 50% Duty, envelope period = 0
+    // // Pulse 1: 440 Hz
+    bus.apu.write(0x4000, 0xBF);
+    bus.apu.write(0x4001, 0x00);
     bus.apu.write(0x4002, 0xFD);
-    bus.apu.write(0x4003, 0x08); // Length = 254
+    bus.apu.write(0x4003, 0x00);
+
+    // Pulse 2: approximately 330 Hz
+    bus.apu.write(0x4004, 0xBF);
+    bus.apu.write(0x4005, 0x00);
+    bus.apu.write(0x4006, 0x52);
+    bus.apu.write(0x4007, 0x01);
 
     var accumulator: u64 = 0;
 

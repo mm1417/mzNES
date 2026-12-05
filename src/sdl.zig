@@ -170,3 +170,17 @@ pub extern fn SDL_PutAudioStreamData(
 pub extern fn SDL_DestroyAudioStream(
     stream: *SDL_AudioStream,
 ) void;
+
+pub extern fn SDL_GetError() callconv(.c) [*:0]const u8;
+
+pub extern fn SDL_GetAudioDeviceName(
+    devid: u32,
+) callconv(.c) ?[*:0]const u8;
+
+pub extern fn SDL_AudioStreamDevicePaused(
+    stream: *SDL_AudioStream,
+) callconv(.c) bool;
+
+pub extern fn SDL_GetAudioStreamQueued(
+    stream: *SDL_AudioStream,
+) callconv(.c) c_int;
