@@ -79,11 +79,31 @@ fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
     return buttons;
 }
 
-fn pulseSample(apu: *const apu_mod.APU) f32 {
-    const p1 = @as(f32, @floatFromInt(apu.pulse1.output()));
-    const p2 = @as(f32, @floatFromInt(apu.pulse2.output()));
+fn mixedSample(apu: *const apu_mod.APU) f32 {
+    const p1: f64 = @floatFromInt(apu.pulse1.output());
+    const p2: f64 = @floatFromInt(apu.pulse2.output());
+    const tri: f64 = @floatFromInt(apu.triangle.output());
+    const noi: f64 = @floatFromInt(apu.noise.output());
 
-    return (p1 + p2) / 30.0 * 0.15;
+    const pulse_sum = p1 + p2;
+
+    const pulse_out: f64 =
+        if (pulse_sum == 0)
+            0
+        else
+            95.88 / (8128.0 / pulse_sum + 100.0);
+
+    const tnd_input = tri / 8227.0 + noi / 12241.0;
+
+    const tnd_out: f64 =
+        if (tnd_input == 0)
+            0
+        else
+            159.79 / (1.0 / tnd_input + 100.0);
+
+    const mixed = pulse_out + tnd_out;
+
+    return @floatCast(mixed * 0.5);
 }
 
 // ======== MAIN ========
@@ -193,20 +213,10 @@ pub fn main(init: std.process.Init) !void {
     );
 
     // apu test
-    // Enable Pulse 1 and Pulse 2
-    bus.apu.write(0x4015, 0x03);
-
-    // // Pulse 1: 440 Hz
-    bus.apu.write(0x4000, 0xBF);
-    bus.apu.write(0x4001, 0x00);
-    bus.apu.write(0x4002, 0xFD);
-    bus.apu.write(0x4003, 0x00);
-
-    // Pulse 2: approximately 330 Hz
-    bus.apu.write(0x4004, 0xBF);
-    bus.apu.write(0x4005, 0x00);
-    bus.apu.write(0x4006, 0x52);
-    bus.apu.write(0x4007, 0x01);
+    bus.apu.write(0x4015, 0x08);
+    bus.apu.write(0x400C, 0x3F);
+    bus.apu.write(0x400E, 0x04);
+    bus.apu.write(0x400F, 0x08);
 
     var accumulator: u64 = 0;
 
@@ -223,7 +233,7 @@ pub fn main(init: std.process.Init) !void {
             if (accumulator >= CPU_HZ) {
                 accumulator -= CPU_HZ;
 
-                samples[sample_count] = pulseSample(&bus.apu);
+                samples[sample_count] = mixedSample(&bus.apu);
                 sample_count += 1;
             }
         }

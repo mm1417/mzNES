@@ -12,9 +12,25 @@ pub const LENGTH_TALBE = [32]u8{
     0xC0, 0x18, 0x48, 0x1A, 0x10, 0x1C, 0x20, 0x1E,
 };
 
+pub const TRIANGLE_TABLE = [32]u8{
+    15, 14, 13, 12, 11, 10, 9,  8,
+    7,  6,  5,  4,  3,  2,  1,  0,
+    0,  1,  2,  3,  4,  5,  6,  7,
+    8,  9,  10, 11, 12, 13, 14, 15,
+};
+
+pub const NOISE_PERIOD_TABLE = [16]u16{
+    4,   8,    16,   32,
+    64,  96,   128,  160,
+    202, 254,  380,  508,
+    762, 1016, 2034, 4068,
+};
+
 pub const APU = struct {
     pulse1: Pulse = .{ .channel = 1 },
     pulse2: Pulse = .{ .channel = 2 },
+    triangle: Triangle = .{},
+    noise: Noise = .{},
     cpu_phase: bool = false,
 
     // Frame counter，所有声道的节拍器
@@ -26,11 +42,15 @@ pub const APU = struct {
     pub fn clockQuarter(self: *APU) void {
         self.pulse1.clockEnvelope();
         self.pulse2.clockEnvelope();
+        self.triangle.clockLinear();
+        self.noise.clockEnvelope();
     }
 
     pub fn clockHalf(self: *APU) void {
         self.pulse1.clockLength();
         self.pulse2.clockLength();
+        self.triangle.clockLength();
+        self.noise.clockLength();
 
         self.pulse1.clockSweep();
         self.pulse2.clockSweep();
@@ -77,19 +97,29 @@ pub const APU = struct {
 
     pub fn write(self: *APU, addr: u16, value: u8) void {
         switch (addr) {
+            // pulse1
             0x4000...0x4003 => {
                 const reg: u2 = @truncate(addr - 0x4000);
                 self.pulse1.write(reg, value);
             },
 
+            // pulse2
             0x4004...0x4007 => {
                 const reg: u2 = @truncate(addr - 0x4004);
                 self.pulse2.write(reg, value);
             },
 
+            // triangle
+            0x4008, 0x400A, 0x400B => self.triangle.write(addr, value),
+
+            // noise
+            0x400C, 0x400E, 0x400F => self.noise.write(addr, value),
+
             0x4015 => {
                 self.pulse1.enable = value & 0x01 != 0;
                 self.pulse2.enable = value & 0x02 != 0;
+                self.triangle.enable = value & 0x04 != 0;
+                self.noise.enable = value & 0x08 != 0;
 
                 if (!self.pulse1.enable) {
                     self.pulse1.length_counter = 0;
@@ -97,6 +127,17 @@ pub const APU = struct {
 
                 if (!self.pulse2.enable) {
                     self.pulse2.length_counter = 0;
+                }
+
+                if (!self.triangle.enable) {
+                    self.triangle.length_counter = 0;
+                }
+
+                if (!self.noise.enable) {
+                    self.noise.length_counter = 0;
+                }
+                if (!self.noise.enable) {
+                    self.noise.length_counter = 0;
                 }
             },
 
@@ -121,11 +162,14 @@ pub const APU = struct {
     }
 
     pub fn step(self: *APU) void {
-        // 每2个CPU周期推进一次pulse timer
+        self.triangle.clockTimer();
+
+        // 每2个CPU周期推进一次pulse, noise timer
         self.cpu_phase = !self.cpu_phase;
         if (self.cpu_phase) {
             self.pulse1.clockTimer();
             self.pulse2.clockTimer();
+            self.noise.clockTimer();
         }
 
         // 每个CPU周期都推进
@@ -143,7 +187,6 @@ pub const Pulse = struct {
 
     volume: u8 = 0,
     constant_volume: bool = false,
-    length_halt: bool = false,
     enable: bool = false,
 
     // sweep
@@ -158,6 +201,7 @@ pub const Pulse = struct {
 
     // 和envelope并列的单元
     length_counter: u8 = 0,
+    length_halt: bool = false,
 
     // envelope
     envelope_start: bool = false,
@@ -300,6 +344,193 @@ pub const Pulse = struct {
                     self.length_counter = LENGTH_TALBE[value >> 3];
                 }
             },
+        }
+    }
+};
+
+pub const Triangle = struct {
+    enable: bool = false,
+
+    sequence_step: u5 = 0, // 代表当前播放第几个位置（0 - 7）
+    timer_period: u16 = 0, // 决定每一步持续多久
+    timer_counter: u16 = 0, // 倒数计时器
+
+    length_counter: u8 = 8,
+
+    linear_control: bool = false,
+    linear_reload_value: u8 = 0,
+    linear_counter: u8 = 0,
+    linear_reload_flag: bool = false,
+
+    pub fn clockLinear(self: *Triangle) void {
+        if (self.linear_reload_flag) {
+            self.linear_counter = self.linear_reload_value;
+        } else if (self.linear_counter > 0) {
+            self.linear_counter -= 1;
+        }
+
+        if (!self.linear_control) {
+            self.linear_reload_flag = false;
+        }
+    }
+
+    pub fn clockLength(self: *Triangle) void {
+        if (!self.linear_control and self.length_counter > 0) {
+            self.length_counter -= 1;
+        }
+    }
+
+    // 每个 CPU cycles 调用一次
+    pub fn clockTimer(self: *Triangle) void {
+        if (self.timer_counter == 0) {
+            self.timer_counter = self.timer_period;
+
+            if (self.enable and self.length_counter > 0 and self.linear_counter > 0) {
+                self.sequence_step +%= 1;
+            }
+        } else {
+            self.timer_counter -= 1;
+        }
+    }
+
+    pub fn output(self: *const Triangle) u8 {
+        return TRIANGLE_TABLE[self.sequence_step];
+    }
+
+    pub fn write(self: *Triangle, addr: u16, value: u8) void {
+        switch (addr) {
+            //CRRR RRRR
+            0x4008 => {
+                self.linear_control = value & 0b1000_0000 != 0;
+                self.linear_reload_value = value & 0b0111_1111;
+            },
+
+            // TTTT TTTT
+            0x400A => {
+                self.timer_period =
+                    (self.timer_period & 0x0700) |
+                    @as(u16, value);
+            },
+
+            // LLLL LTTT
+            0x400B => {
+                self.timer_period =
+                    (self.timer_period & 0x00FF) |
+                    (@as(u16, value & 0x07) << 8);
+
+                self.linear_reload_flag = true;
+
+                if (self.enable) {
+                    self.length_counter = LENGTH_TALBE[value >> 3];
+                }
+            },
+
+            else => {},
+        }
+    }
+};
+
+pub const Noise = struct {
+    enable: bool = false,
+
+    mode: bool = false, // mode 0 用 bit1, mode 1 用 bit6
+    period_index: u4 = 0,
+
+    shift_reg: u16 = 1, // shift 寄存器初始值不能为0
+
+    timer_counter: u16 = 0,
+
+    length_counter: u8 = 8,
+    length_halt: bool = false,
+
+    constant_volume: bool = false,
+    volume: u8 = 8,
+
+    // envelope
+    envelope_start: bool = false,
+    envelope_divider: u8 = 0,
+    envelope_decay: u8 = 0,
+
+    pub fn clockEnvelope(self: *Noise) void {
+        if (self.envelope_start) {
+            self.envelope_start = false;
+            self.envelope_decay = 15;
+            self.envelope_divider = self.volume; // volume 和 divider 公用4个bit
+            return;
+        }
+
+        if (self.envelope_divider > 0) {
+            self.envelope_divider -= 1;
+            return;
+        }
+
+        self.envelope_divider = self.volume;
+
+        if (self.envelope_decay > 0) {
+            self.envelope_decay -= 1;
+        } else if (self.length_halt) { // length_halt开启时，envelope为loop模式
+            self.envelope_decay = 15;
+        }
+    }
+
+    pub fn clockLength(self: *Noise) void {
+        if (!self.length_halt and self.length_counter > 0) {
+            self.length_counter -= 1;
+        }
+    }
+
+    // 每两个 CPU cycles 调用一次
+    pub fn clockTimer(self: *Noise) void {
+        if (self.timer_counter == 0) {
+            self.timer_counter = NOISE_PERIOD_TABLE[self.period_index] / 2 - 1;
+
+            const bit_0 = self.shift_reg & 1;
+            const num: u4 = if (self.mode) 6 else 1;
+            const bit_n = (self.shift_reg >> num) & 1;
+            const feedback = bit_0 ^ bit_n;
+
+            self.shift_reg = (self.shift_reg >> 1) | (feedback << 14);
+        } else {
+            self.timer_counter -= 1;
+        }
+    }
+
+    pub fn output(self: *const Noise) u8 {
+        if (!self.enable or self.length_counter == 0)
+            return 0;
+
+        // bit 0 为 1 时静音
+        if (self.shift_reg & 1 != 0)
+            return 0;
+
+        return if (self.constant_volume)
+            self.volume
+        else
+            self.envelope_decay;
+    }
+
+    pub fn write(self: *Noise, addr: u16, value: u8) void {
+        switch (addr) {
+            0x400C => {
+                self.length_halt = value & 0b0010_0000 != 0;
+                self.constant_volume = value & 0b0001_0000 != 0;
+                self.volume = value & 0x0F;
+            },
+
+            0x400E => {
+                self.mode = value & 0b1000_0000 != 0;
+                self.period_index = @truncate(value);
+            },
+
+            0x400F => {
+                if (self.enable) {
+                    self.length_counter = LENGTH_TALBE[value >> 3];
+                }
+
+                self.envelope_start = true;
+            },
+
+            else => {},
         }
     }
 };

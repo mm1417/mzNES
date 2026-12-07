@@ -387,3 +387,39 @@ test "Two_independent_pulse_channels" {
         apu.pulse2.timer_period,
     );
 }
+
+test "Triangle_and_Noise" {
+    // Triangle sequence wrap
+    var tri = apu_mod.Triangle{
+        .enable = true,
+        .sequence_step = 31,
+        .length_counter = 10,
+        .linear_counter = 10,
+    };
+
+    tri.clockTimer();
+
+    try std.testing.expectEqual(
+        @as(u5, 0),
+        tri.sequence_step,
+    );
+
+    // Linear counter reload
+    tri.write(0x4008, 0x85);
+    tri.linear_reload_flag = true;
+    tri.clockLinear();
+
+    try std.testing.expectEqual(
+        @as(u8, 5),
+        tri.linear_counter,
+    );
+
+    // Noise LFSR
+    var noise = apu_mod.Noise{};
+    noise.clockTimer();
+
+    try std.testing.expectEqual(
+        @as(u16, 0x4000),
+        noise.shift_reg,
+    );
+}
