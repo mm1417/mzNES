@@ -12,6 +12,9 @@ const SCREEN_HEIGHT: u16 = 240;
 
 const CPU_HZ: u64 = 1_789_773;
 const SAMPLE_RATE: u64 = 48_000;
+var sample_accumulator: u64 = 0;
+var audio_samples: [2048]f32 = undefined;
+var sample_count: usize = 0;
 
 var framebuffer: [SCREEN_WIDTH * SCREEN_HEIGHT]u32 = undefined;
 var frame: u32 = 0;
@@ -212,48 +215,6 @@ pub fn main(init: std.process.Init) !void {
         .{sdl.SDL_AudioStreamDevicePaused(stream)},
     );
 
-    // apu test
-    bus.apu.write(0x4015, 0x08);
-    bus.apu.write(0x400C, 0x3F);
-    bus.apu.write(0x400E, 0x04);
-    bus.apu.write(0x400F, 0x08);
-
-    var accumulator: u64 = 0;
-
-    // 60帧测试，每帧给约 29830 个 CPU cycles
-    for (0..240) |_| {
-        var samples: [1024]f32 = undefined;
-        var sample_count: usize = 0;
-
-        for (0..29_830) |_| {
-            bus.apu.step();
-
-            accumulator += SAMPLE_RATE;
-
-            if (accumulator >= CPU_HZ) {
-                accumulator -= CPU_HZ;
-
-                samples[sample_count] = mixedSample(&bus.apu);
-                sample_count += 1;
-            }
-        }
-
-        const bytes = std.mem.sliceAsBytes(
-            samples[0..sample_count],
-        );
-
-        if (!sdl.SDL_PutAudioStreamData(
-            stream,
-            @ptrCast(bytes.ptr),
-            @intCast(bytes.len),
-        )) {
-            return error.AudioQueueFailed;
-        }
-
-        // 独立测试模式：按约60Hz送出数据
-        sdl.SDL_DelayPrecise(16_666_667);
-    }
-
     // -------- 枚举手柄 --------
     var gamepad: ?*sdl.SDL_Gamepad = null;
     var count: c_int = 0;
@@ -311,7 +272,18 @@ pub fn main(init: std.process.Init) !void {
         // CPU instruction + DMA stall
         const used_cycles = cpu.cycles - before_cycles;
         for (0..used_cycles) |_| {
+            // 1. APU 每个CPU cycle前进一步
             bus.apu.step();
+
+            // 2. 生成48KHz pcm样本
+            sample_accumulator += SAMPLE_RATE;
+
+            if (sample_accumulator >= CPU_HZ) {
+                sample_accumulator -= CPU_HZ;
+
+                audio_samples[sample_count] = mixedSample(&bus.apu);
+                sample_count += 1;
+            }
 
             for (0..3) |_| {
                 bus.ppu.step();
@@ -343,6 +315,23 @@ pub fn main(init: std.process.Init) !void {
         // ----- FRAME COMPLETE -----
         if (bus.ppu.frame_complete) {
             bus.ppu.frame_complete = false;
+
+            // APU
+            if (sample_count > 0) {
+                const bytes = std.mem.sliceAsBytes(
+                    audio_samples[0..sample_count],
+                );
+
+                if (!sdl.SDL_PutAudioStreamData(
+                    stream,
+                    @ptrCast(bytes.ptr),
+                    @intCast(bytes.len),
+                )) {
+                    return error.AudioQueueFailed;
+                }
+
+                sample_count = 0;
+            }
 
             // ppu_mod.renderBackground(&bus.ppu, &framebuffer);
             ppu_mod.renderSprite(&bus.ppu, &framebuffer);

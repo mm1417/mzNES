@@ -161,6 +161,33 @@ pub const APU = struct {
         }
     }
 
+    pub fn read(self: *APU, addr: u16) u8 {
+        if (addr != 0x4015) return 0;
+        var status: u8 = 0;
+
+        if (self.pulse1.length_counter > 0)
+            status |= 0x01;
+
+        if (self.pulse2.length_counter > 0)
+            status |= 0x02;
+
+        if (self.triangle.length_counter > 0)
+            status |= 0x04;
+
+        if (self.noise.length_counter > 0)
+            status |= 0x08;
+
+        // DMC 暂未实现：bit 4 / bit 7 保持 0
+
+        if (self.frame_irq_pending)
+            status |= 0x40;
+
+        // 读取后清除 Frame IRQ
+        self.frame_irq_pending = false;
+
+        return status;
+    }
+
     pub fn step(self: *APU) void {
         self.triangle.clockTimer();
 

@@ -33,14 +33,16 @@ pub const Bus = struct {
             // PPU registers with mirrors
             0x2000...0x3FFF => return self.ppu.cpuRead(addr & PPU_REG_MASK),
 
+            // APU and IO
+            0x4000...0x4014 => return 0,
+
+            0x4015 => return self.apu.read(addr),
+
             // Controller1 outputt
             0x4016 => return self.controller.read(),
 
             // Controller2 outputt
             0x4017 => return 0,
-
-            // APU and IO
-            0x4000...0x4015 => return 0,
 
             // disabled/test
             0x4018...0x401F => return 0,
