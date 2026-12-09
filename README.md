@@ -18,8 +18,15 @@ The project will focus on basic functionality only, with mapper support limited 
 - [x] **CPU Core (Ricoh 2A03)**: MOS 6502 instruction decoding, address modes, and interrupt handling.
 - [x] **PPU (Picture Processing Unit)**: Background rendering, OAM sprite rendering, and NMI logic.
 - [x] **Controller**
-- [ ] **APU (Audio Processing Unit)**: Pulse, Triangle, Noise, and DMC channel synthesis.
+- [x] **APU (Audio Processing Unit)**: Pulse, Triangle, Noise, and DMC channel synthesis.
 - [ ] **UI**
-- [ ] **Mappers**:
-  - [ ] Mapper 0 (NROM)
+- [x] **Mappers**:
+  - [x] Mapper 0 (NROM)
+      - *Super Mario Bras., Donkey Kong, Ballon Fight, Excitebike, Ice Climber*
   - [ ] Mapper 1 (MMC1)
+      - *The Legend of Zelda, Metroid, Mega Man 2, Final Fantasy, Tetris*
+  - [ ] Mapper 2 (UxROM)
+      - *Castlevania, Contra, Ducktales, Mega Man, Metal Gear*
+  - [ ] Mapper 4 (MMC3)
+      - *Super Mario Bras. 3, Mega Man 3-6, TMNT II: The Arcade Game, Shadow of the Ninja*
+      - *Shadow of the Ninja, Batman: The Video Game (US/EU)*
