@@ -423,3 +423,31 @@ test "Triangle_and_Noise" {
         noise.shift_reg,
     );
 }
+
+test "dmc" {
+    var dmc = apu_mod.DMC{};
+
+    dmc.write(0x4012, 0x20);
+    dmc.write(0x4013, 0x02);
+    dmc.setEnabled(true);
+    try std.testing.expectEqual(@as(u16, 0xC800), dmc.current_address);
+    try std.testing.expectEqual(@as(u16, 33), dmc.bytes_remaining);
+
+    dmc.supplySample(0x05);
+    try std.testing.expectEqual(@as(?u8, 0x05), dmc.sample_buffer);
+    try std.testing.expectEqual(@as(u16, 0xC801), dmc.current_address);
+    try std.testing.expectEqual(@as(u16, 32), dmc.bytes_remaining);
+
+    var test_dmc = apu_mod.DMC{
+        .shift_register = 0x05,
+        .bits_remaining = 8,
+        .silence = false,
+        .output_level = 64,
+    };
+
+    test_dmc.clockOutput();
+    try std.testing.expectEqual(@as(u8, 66), test_dmc.output_level);
+
+    test_dmc.clockOutput();
+    try std.testing.expectEqual(@as(u8, 64), test_dmc.output_level);
+}

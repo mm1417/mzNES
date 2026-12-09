@@ -26,11 +26,19 @@ pub const NOISE_PERIOD_TABLE = [16]u16{
     762, 1016, 2034, 4068,
 };
 
+pub const DMC_PERIOD_TABLE = [16]u16{
+    428, 380, 340, 320,
+    286, 254, 226, 214,
+    190, 160, 142, 128,
+    106, 84,  72,  54,
+};
+
 pub const APU = struct {
     pulse1: Pulse = .{ .channel = 1 },
     pulse2: Pulse = .{ .channel = 2 },
     triangle: Triangle = .{},
     noise: Noise = .{},
+    dmc: DMC = .{},
     cpu_phase: bool = false,
 
     // Frame counter，所有声道的节拍器
@@ -115,11 +123,18 @@ pub const APU = struct {
             // noise
             0x400C, 0x400E, 0x400F => self.noise.write(addr, value),
 
+            // DMC
+            0x4010...0x4013 => self.dmc.write(addr, value),
+
             0x4015 => {
                 self.pulse1.enable = value & 0x01 != 0;
                 self.pulse2.enable = value & 0x02 != 0;
                 self.triangle.enable = value & 0x04 != 0;
                 self.noise.enable = value & 0x08 != 0;
+                self.dmc.setEnabled(value & 0x10 != 0);
+
+                // 任何写入 $4015 都清除 DMC IRQ
+                self.dmc.irq_pending = false;
 
                 if (!self.pulse1.enable) {
                     self.pulse1.length_counter = 0;
@@ -177,7 +192,11 @@ pub const APU = struct {
         if (self.noise.length_counter > 0)
             status |= 0x08;
 
-        // DMC 暂未实现：bit 4 / bit 7 保持 0
+        if (self.dmc.bytes_remaining > 0)
+            status |= 0x10;
+
+        if (self.dmc.irq_pending)
+            status |= 0x80;
 
         if (self.frame_irq_pending)
             status |= 0x40;
@@ -189,7 +208,10 @@ pub const APU = struct {
     }
 
     pub fn step(self: *APU) void {
+        // 每个CPU周期都推进
+        self.clockFrameCounter();
         self.triangle.clockTimer();
+        self.dmc.step();
 
         // 每2个CPU周期推进一次pulse, noise timer
         self.cpu_phase = !self.cpu_phase;
@@ -198,9 +220,6 @@ pub const APU = struct {
             self.pulse2.clockTimer();
             self.noise.clockTimer();
         }
-
-        // 每个CPU周期都推进
-        self.clockFrameCounter();
     }
 };
 
@@ -559,5 +578,145 @@ pub const Noise = struct {
 
             else => {},
         }
+    }
+};
+
+pub const DMC = struct {
+    // $4010-$4013 configuration
+    irq_enabled: bool = false,
+    loop: bool = false,
+    rate_index: u4 = 0,
+
+    sample_address: u16 = 0xC000,
+    sample_length: u16 = 1,
+
+    // Memory reader
+    current_address: u16 = 0xC000,
+    bytes_remaining: u16 = 0,
+    sample_buffer: ?u8 = null,
+
+    // Output unit
+    shift_register: u8 = 0,
+    bits_remaining: u8 = 8,
+    silence: bool = true,
+    output_level: u8 = 0,
+
+    timer_counter: u16 = 0,
+    irq_pending: bool = false,
+
+    pub fn write(self: *DMC, addr: u16, value: u8) void {
+        switch (addr) {
+            0x4010 => {
+                self.irq_enabled = value & 0x80 != 0;
+                self.loop = value & 0x40 != 0;
+                self.rate_index = @truncate(value);
+
+                if (!self.irq_enabled)
+                    self.irq_pending = false;
+            },
+
+            0x4011 => {
+                self.output_level = value & 0x7F;
+            },
+
+            0x4012 => {
+                self.sample_address =
+                    0xC000 + @as(u16, value) * 64;
+            },
+
+            0x4013 => {
+                self.sample_length =
+                    @as(u16, value) * 16 + 1;
+            },
+
+            else => {},
+        }
+    }
+
+    pub fn restart(self: *DMC) void {
+        self.current_address = self.sample_address;
+        self.bytes_remaining = self.sample_length;
+    }
+
+    pub fn setEnabled(self: *DMC, enabled: bool) void {
+        if (enabled) {
+            if (self.bytes_remaining == 0)
+                self.restart();
+        } else {
+            self.bytes_remaining = 0;
+        }
+    }
+
+    // 是否需要向 CPU Bus 请求一个 byte
+    pub fn needsFetch(self: *const DMC) bool {
+        return self.sample_buffer == null and
+            self.bytes_remaining > 0;
+    }
+
+    // Bus 已经把一个 byte 读回来
+    pub fn supplySample(self: *DMC, value: u8) void {
+        if (!self.needsFetch()) return;
+
+        self.sample_buffer = value;
+
+        self.current_address =
+            if (self.current_address == 0xFFFF)
+                0x8000
+            else
+                self.current_address + 1;
+
+        self.bytes_remaining -= 1;
+
+        if (self.bytes_remaining == 0) {
+            if (self.loop) {
+                self.restart();
+            } else if (self.irq_enabled) {
+                self.irq_pending = true;
+            }
+        }
+    }
+
+    // 每次 DMC Timer 到期执行
+    pub fn clockOutput(self: *DMC) void {
+        if (!self.silence) {
+            if (self.shift_register & 1 != 0) {
+                if (self.output_level <= 125)
+                    self.output_level += 2;
+            } else {
+                if (self.output_level >= 2)
+                    self.output_level -= 2;
+            }
+        }
+
+        self.shift_register >>= 1;
+        self.bits_remaining -= 1;
+
+        if (self.bits_remaining == 0) {
+            self.bits_remaining = 8;
+
+            if (self.sample_buffer) |sample| {
+                self.shift_register = sample;
+                self.sample_buffer = null;
+                self.silence = false;
+            } else {
+                self.silence = true;
+            }
+        }
+    }
+
+    // 每个 CPU cycle 调用一次
+    pub fn step(self: *DMC) void {
+        if (self.timer_counter == 0) {
+            self.timer_counter =
+                DMC_PERIOD_TABLE[self.rate_index] - 1;
+
+            self.clockOutput();
+        } else {
+            self.timer_counter -= 1;
+        }
+    }
+
+    pub fn output(self: *const DMC) u8 {
+        return self.output_level;
     }
 };

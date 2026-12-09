@@ -87,6 +87,7 @@ fn mixedSample(apu: *const apu_mod.APU) f32 {
     const p2: f64 = @floatFromInt(apu.pulse2.output());
     const tri: f64 = @floatFromInt(apu.triangle.output());
     const noi: f64 = @floatFromInt(apu.noise.output());
+    const dmc: f64 = @floatFromInt(apu.dmc.output());
 
     const pulse_sum = p1 + p2;
 
@@ -96,7 +97,7 @@ fn mixedSample(apu: *const apu_mod.APU) f32 {
         else
             95.88 / (8128.0 / pulse_sum + 100.0);
 
-    const tnd_input = tri / 8227.0 + noi / 12241.0;
+    const tnd_input = tri / 8227.0 + noi / 12241.0 + dmc / 22638.0;
 
     const tnd_out: f64 =
         if (tnd_input == 0)
@@ -271,11 +272,26 @@ pub fn main(init: std.process.Init) !void {
         }
         // CPU instruction + DMA stall
         const used_cycles = cpu.cycles - before_cycles;
-        for (0..used_cycles) |_| {
+        var cycles_to_advance = used_cycles;
+        while (cycles_to_advance > 0) {
+            cycles_to_advance -= 1;
+
             // 1. APU 每个CPU cycle前进一步
             bus.apu.step();
 
-            // 2. 生成48KHz pcm样本
+            // 2. dmc
+            if (bus.apu.dmc.needsFetch()) {
+                const address = bus.apu.dmc.current_address;
+                const sample = bus.read(address);
+
+                bus.apu.dmc.supplySample(sample);
+
+                // 当前阶段的 DMC DMA 近似停顿
+                cpu.cycles += 4;
+                cycles_to_advance += 4;
+            }
+
+            // 3. 生成48KHz pcm样本
             sample_accumulator += SAMPLE_RATE;
 
             if (sample_accumulator >= CPU_HZ) {
