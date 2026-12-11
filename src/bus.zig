@@ -12,10 +12,10 @@ pub const Bus = struct {
     ppu: ppu_mod.PPU,
     apu: apu_mod.APU,
     controller: controller_mod.Controller,
-    cartridge: *const cartridge_mod.Cartridge,
+    cartridge: *cartridge_mod.Cartridge,
     dma_pending: bool = false,
 
-    pub fn init(ctrd: *const cartridge_mod.Cartridge) Bus {
+    pub fn init(ctrd: *cartridge_mod.Cartridge) Bus {
         return Bus{
             .ram = .init(),
             .ppu = .init(ctrd),
@@ -48,10 +48,10 @@ pub const Bus = struct {
             0x4018...0x401F => return 0,
 
             // mapper cartridge
-            0x4020...0x7FFF => return 0,
+            0x4020...0x5FFF => return 0,
 
             // cartridge
-            0x8000...0xFFFF => return self.cartridge.cpuRead(addr),
+            0x6000...0xFFFF => return self.cartridge.cpuRead(addr),
         }
     }
 
@@ -78,7 +78,10 @@ pub const Bus = struct {
             0x4018...0x401F => {},
 
             // cartridge
-            0x4020...0xFFFF => {},
+            0x4020...0x5FFF => {},
+
+            // MMC1
+            0x6000...0xFFFF => self.cartridge.cpuWrite(addr, value),
         }
     }
 

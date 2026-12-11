@@ -41,7 +41,7 @@ pub const PPU = struct {
     palette_ram: [32]u8 = undefined,
     oam: [256]u8 = undefined,
     oam_addr: u8 = 0,
-    cartridge: *const cartridge_mod.Cartridge,
+    cartridge: *cartridge_mod.Cartridge,
 
     ctrl: u8 = 0,
     mask: u8 = 0,
@@ -67,10 +67,8 @@ pub const PPU = struct {
 
     controller_sampling: bool = false,
 
-    pub fn init(ctrd: *const cartridge_mod.Cartridge) PPU {
-        var ppu = PPU{
-            .cartridge = ctrd,
-        };
+    pub fn init(ctrd: *cartridge_mod.Cartridge) PPU {
+        var ppu = PPU{ .cartridge = ctrd };
         @memset(&ppu.vram, 0);
         @memset(&ppu.palette_ram, 0);
         @memset(&ppu.oam, 0);
@@ -90,44 +88,96 @@ pub const PPU = struct {
         self.v = (self.v & 0x041F) | (self.t & 0x7BE0);
     }
 
-    fn sprite0Pixel(self: *const PPU, screen_x: usize, screen_y: usize) u8 {
-        // sprite 0 占 OAM的前四字节
+    fn spritePixel(self: *const PPU, tile_index: u8, attribute: u8, x: usize, y: usize) u8 {
+        const sprite_16 = self.ctrl & 0x20 != 0;
+        const height: usize = if (sprite_16) 16 else 8;
+
+        if (x >= 8 or y >= height) return 0;
+
+        const src_x = if (attribute & 0x40 != 0)
+            7 - x
+        else
+            x;
+
+        const src_y = if (attribute & 0x80 != 0)
+            height - 1 - y
+        else
+            y;
+
+        var pattern_base: u16 = 0;
+        var tile_number: u16 = tile_index;
+
+        if (sprite_16) {
+            // 8x16 模式：
+            // Tile Index bit 0 决定 Pattern Table
+            pattern_base =
+                @as(u16, tile_index & 1) * 0x1000;
+
+            // 顶部使用偶数 Tile
+            tile_number = @as(u16, tile_index & 0xFE);
+
+            // 底部使用下一个奇数 Tile
+            if (src_y >= 8) {
+                tile_number += 1;
+            }
+        } else {
+            // 8x8 模式：
+            // PPUCTRL bit 3 决定 Pattern Table
+            pattern_base =
+                if (self.ctrl & 0x08 != 0)
+                    0x1000
+                else
+                    0x0000;
+        }
+
+        const fine_y: u16 = @intCast(src_y % 8);
+
+        const tile_addr: u16 =
+            pattern_base + tile_number * 16 + fine_y;
+
+        const lo = self.readRam(tile_addr);
+        const hi = self.readRam(tile_addr + 8);
+
+        const bit: u3 = @intCast(7 - src_x);
+
+        return ((hi >> bit) & 1) << 1 |
+            ((lo >> bit) & 1);
+    }
+
+    fn sprite0Pixel(
+        self: *const PPU,
+        screen_x: usize,
+        screen_y: usize,
+    ) u8 {
         const y = self.oam[0];
         const tile_index = self.oam[1];
         const attribute = self.oam[2];
         const x = self.oam[3];
 
-        const sprite_x = @as(usize, x);
-        const sprite_y = @as(usize, y) + 1;
+        const sprite_x: usize = @as(usize, x);
+        const sprite_y: usize = @as(usize, y) + 1;
 
-        // 判断当前扫描位置是否在 Sprite 0 内
-        if (screen_x < sprite_x or screen_x >= sprite_x + 8)
+        const sprite_height: usize =
+            if (self.ctrl & 0x20 != 0) 16 else 8;
+
+        if (screen_x < sprite_x or
+            screen_x >= sprite_x + 8)
+        {
             return 0;
+        }
 
-        if (screen_y < sprite_y or screen_y >= sprite_y + 8)
+        if (screen_y < sprite_y or
+            screen_y >= sprite_y + sprite_height)
+        {
             return 0;
+        }
 
-        var local_x = screen_x - sprite_x;
-        var local_y = screen_y - sprite_y;
-
-        // 处理attribute的flip
-        const flip_h = attribute & 0b0100_0000 != 0;
-        const flip_v = attribute & 0b1000_0000 != 0;
-
-        if (flip_h) local_x = 7 - local_x;
-        if (flip_v) local_y = 7 - local_y;
-
-        // 处理tile_index
-        const pattern_base: u16 = @as(u16, (self.ctrl >> 3) & 0x01) * 0x1000;
-        const tile_addr: u16 = pattern_base + @as(u16, tile_index) * 16;
-
-        const y_u16: u16 = @intCast(local_y);
-        const lo = self.readRam(tile_addr + y_u16);
-        const hi = self.readRam(tile_addr + y_u16 + 8);
-
-        const bit: u3 = @intCast(7 - local_x);
-
-        return ((hi >> bit) & 1) << 1 | (lo >> bit) & 1;
+        return self.spritePixel(
+            tile_index,
+            attribute,
+            screen_x - sprite_x,
+            screen_y - sprite_y,
+        );
     }
 
     fn check0Hit(self: *PPU) void {
@@ -142,7 +192,7 @@ pub const PPU = struct {
         if (self.dot < 1 or self.dot >= 256) return;
 
         // musk 必须启用背景和sprite渲染
-        if (!self.renderingEnabled()) return;
+        if (self.mask & 0x18 != 0x18) return;
 
         const x: usize = @intCast(self.dot - 1);
         const y: usize = @intCast(self.scanline);
@@ -237,6 +287,7 @@ pub const PPU = struct {
     pub fn writeRam(self: *PPU, addr: u16, value: u8) void {
         const re_addr = resolve_addr(self, addr);
         switch (addr) {
+            0x0000...0x1FFF => self.cartridge.ppuWrite(addr, value),
             0x2000...0x3EFF => self.vram[re_addr] = value,
             0x3F00...0x3FFF => self.palette_ram[re_addr] = value,
             else => {},
@@ -362,6 +413,8 @@ fn resolve_addr(ppu: *const PPU, addr: u16) u16 {
                         return (addr & HOR_MASK) + HOR_OFFSET;
                     }
                 },
+                .single_a => return addr & 0x03FF,
+                .single_b => return (addr & 0x03FF) + 0x0400,
             }
         },
         0x3000...0x3EFF => {
@@ -375,6 +428,8 @@ fn resolve_addr(ppu: *const PPU, addr: u16) u16 {
                         return (mirror_addr & HOR_MASK) + HOR_OFFSET;
                     }
                 },
+                .single_a => return addr & 0x03FF,
+                .single_b => return (addr & 0x03FF) + 0x0400,
             }
         },
         0x3F00...0x3FFF => {
@@ -431,60 +486,90 @@ pub fn getBackgroundPaletteID(ppu: *const PPU, nt_base: u16, tile_x: u8, tile_y:
     return (attr >> @intCast(shift)) & 0b11;
 }
 
-pub fn renderSprite(ppu: *PPU, fb: *[256 * 240]u32) void {
-    // maximum 64 sprites per screen
+pub fn renderSprite(
+    ppu: *PPU,
+    fb: *[256 * 240]u32,
+) void {
+    // 8x8 或 8x16
+    const sprite_height: usize =
+        if (ppu.ctrl & 0x20 != 0) 16 else 8;
+
+    // 从 Sprite 63 开始，最后绘制 Sprite 0
+    // 保证 OAM 编号较小的 Sprite 优先显示
     var sprite_index: usize = 64;
-    while (sprite_index > 0) : (sprite_index -= 1) {
+
+    while (sprite_index > 0) {
+        sprite_index -= 1;
+
         const base = sprite_index * 4;
-        const y = ppu.oam[base - 4];
 
-        // OAM里的精灵大于等于EF是隐藏的！！
-        if (y >= 0xEF) continue;
+        // OAM: Y / Tile / Attributes / X
+        const y = ppu.oam[base];
+        const tile_index = ppu.oam[base + 1];
+        const attribute = ppu.oam[base + 2];
+        const x = ppu.oam[base + 3];
 
-        const tile_index = ppu.oam[base - 3];
-        const attribute = ppu.oam[base - 2];
+        // OAM Y=$FF 时，Sprite 不在可见画面内
+        if (y == 0xFF) continue;
 
-        // attribute 的第5位为1时，显示在背景后
-        const behind_bg = (attribute & 0x20) != 0;
+        const sprite_x: usize = @as(usize, x);
+        const sprite_y: usize = @as(usize, y) + 1;
 
-        const x = ppu.oam[base - 1];
+        // Sprite 完全在屏幕下方
+        if (sprite_y >= 240) continue;
 
-        // 处理attribute
-        const flip_v = attribute & 0b1000_0000 != 0;
-        const flip_h = attribute & 0b0100_0000 != 0;
-        const palette_id = attribute & 0b0000_0011;
+        // Attribute bit 5: Behind Background
+        const behind_bg = attribute & 0x20 != 0;
 
-        // 处理tile_index，找到tile的16bytes
-        const pattern_base: u16 = @as(u16, (ppu.ctrl >> 3) & 0x01) * 0x1000;
-        const tile_addr: u16 = pattern_base + @as(u16, tile_index) * 16;
+        // Sprite Palette 0..3
+        const palette_id = attribute & 0x03;
 
-        var tile_arr: [16]u8 = undefined;
-        for (0..16) |i| {
-            // i是usize类型，@as不做类型检查！！！
-            tile_arr[i] = ppu.readRam(tile_addr + @as(u16, @intCast(i)));
-        }
-        const decoded_tile = decodeTile(&tile_arr);
-
-        for (0..8) |pixel_y| {
+        for (0..sprite_height) |pixel_y| {
             for (0..8) |pixel_x| {
-                const src_x =
-                    if (flip_h) 7 - pixel_x else pixel_x;
+                const screen_x = sprite_x + pixel_x;
+                const screen_y = sprite_y + pixel_y;
 
-                const src_y =
-                    if (flip_v) 7 - pixel_y else pixel_y;
+                // 屏幕边界裁剪
+                if (screen_x >= 256 or screen_y >= 240)
+                    continue;
 
-                const pixel = decoded_tile[src_y * 8 + src_x];
+                // 读取当前 Sprite 像素
+                // 包含 8x16 / 翻转处理
+                const pixel = ppu.spritePixel(
+                    tile_index,
+                    attribute,
+                    pixel_x,
+                    pixel_y,
+                );
+
+                // Sprite pixel 0 为透明
                 if (pixel == 0) continue;
-                const palette_addr = S_PALETTE_START_ADDR + @as(u16, palette_id) * 4 + @as(u16, pixel);
-                const color_index = ppu.readRam(palette_addr) & 0x3F;
 
-                const screen_x = @as(usize, x) + pixel_x;
-                const screen_y = @as(usize, y) + 1 + pixel_y;
-                if (screen_x >= 256 or screen_y >= 240) continue;
+                const fb_index = screen_y * 256 + screen_x;
 
-                const framebuffer_index = screen_y * 256 + screen_x;
-                if (behind_bg and ppu.bg_opaque[framebuffer_index]) continue;
-                fb[framebuffer_index] = NES_PALETTE[color_index];
+                // Attribute bit 5：显示在非透明背景之后
+                if (behind_bg and ppu.bg_opaque[fb_index])
+                    continue;
+
+                // PPUMASK bit 4：Sprite 显示开关
+                if (ppu.mask & 0x10 == 0)
+                    continue;
+
+                // PPUMASK bit 2：
+                // 最左侧8像素的 Sprite 显示开关
+                if (screen_x < 8 and ppu.mask & 0x04 == 0)
+                    continue;
+
+                // Sprite Palette 位于 $3F10-$3F1F
+                const palette_addr: u16 =
+                    S_PALETTE_START_ADDR +
+                    @as(u16, palette_id) * 4 +
+                    @as(u16, pixel);
+
+                const color_index =
+                    ppu.readRam(palette_addr) & 0x3F;
+
+                fb[fb_index] = NES_PALETTE[color_index];
             }
         }
     }

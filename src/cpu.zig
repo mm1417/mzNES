@@ -164,8 +164,7 @@ pub const CPU = struct {
         self.status = 0 | Flags.InterruptDisable | Flags.Unused;
         const reset_low = self.bus.read(0xFFFC);
         const reset_high = self.bus.read(0xFFFD);
-        _ = readU16LE(reset_low, reset_high);
-        self.pc = 0x8000;
+        self.pc = readU16LE(reset_low, reset_high);
     }
 
     pub fn fetchByte(self: *CPU) u8 {
@@ -1768,19 +1767,3 @@ pub fn readU16LE(low: u8, high: u8) u16 {
     const temp: u16 = (@as(u16, high) << 8) | (@as(u16, low));
     return temp;
 }
-
-// test "scan opcode table" {
-//     var item: u16 = 0;
-//     var known_code: u16 = 0;
-//     var unknown: u16 = 0;
-
-//     while (item <= 0xFF) : (item += 1) {
-//         if (CPU.decode(@intCast(item))) |_| {
-//             known_code += 1;
-//         } else |_| {
-//             unknown += 1;
-//             std.debug.print("unknown code: {X:0>2}\n", .{item});
-//         }
-//     }
-//     std.debug.print("known code: {d}\nunknown: {d}\n", .{ known_code, unknown });
-// }

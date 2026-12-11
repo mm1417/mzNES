@@ -22,7 +22,7 @@ var frame: u32 = 0;
 fn dmaStallCycles(cpu_cycles: u64) u64 {
     // CPU 周期数为偶数，则返回513
     // CPU 周期数为奇数，则返回514
-    return 512 + (cpu_cycles & 1);
+    return 513 + (cpu_cycles & 1);
 }
 
 fn pollInput(gamepad: ?*sdl.SDL_Gamepad) u8 {
@@ -112,19 +112,13 @@ fn mixedSample(apu: *const apu_mod.APU) f32 {
 
 // ======== MAIN ========
 pub fn main(init: std.process.Init) !void {
-    var cart = try cartridge.loadCartridge(init.io, init.gpa, "roms/SMB.nes");
+    var cart = try cartridge.loadCartridge(init.io, init.gpa, "roms/NG.nes");
     defer cart.deinit(init.gpa);
 
     var bus = bus_mod.Bus.init(&cart);
     var cpu = cpu_mod.CPU.init(&bus);
 
     cpu.reset();
-
-    // ===== test =====
-    // ppu_mod.renderBackground(&ppu, &framebuffer);
-    // const chr_exam: []const u8 = bus.cartridge.chr_rom;
-    // _ = showTileMap(chr_exam);
-    // ----- test -----
 
     // ======== 初始化SDL ========
     if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO | sdl.SDL_INIT_GAMEPAD | sdl.SDL_INIT_AUDIO)) {

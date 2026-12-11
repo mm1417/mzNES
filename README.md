@@ -23,8 +23,8 @@ The project will focus on basic functionality only, with limited mapper support.
 - [x] **Mappers**:
   - [x] Mapper 0 (NROM)
       - *Super Mario Bras., Donkey Kong, Ballon Fight, Excitebike, Ice Climber*
-  - [ ] Mapper 1 (MMC1)
-      - *The Legend of Zelda, Metroid, Mega Man 2, Final Fantasy, Tetris*
+  - [x] Mapper 1 (MMC1)
+      - *Ninja Gaiden, The Legend of Zelda, Metroid, Mega Man 2, Final Fantasy, Tetris*
   - [ ] Mapper 2 (UxROM)
       - *Castlevania, Contra, Ducktales, Mega Man, Metal Gear*
   - [ ] Mapper 4 (MMC3)
