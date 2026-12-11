@@ -1,6 +1,6 @@
 # mzNES
 
-A lightweight, educational Nintendo Entertainment System (NES) emulator written in **Zig 0.17.0** + **SDL3**.  
+A lightweight, educational Nintendo Entertainment System (NES) emulator written in **Zig 0.17.1** + **SDL3-3.4.16**.  
   
 Project started: `Sep.1.2026`  
 
@@ -10,7 +10,7 @@ Project started: `Sep.1.2026`
 ## Project Purpose
 This project is built to learning, not for perfect NES emulation.
 The goal is to understand how the NES works by implementing the core parts of an emulator step by step.
-The project will focus on basic functionality only, with mapper support limited to: Mapper 0 and 1.
+The project will focus on basic functionality only, with limited mapper support.
 
 ## TODO
 
@@ -30,3 +30,9 @@ The project will focus on basic functionality only, with mapper support limited 
   - [ ] Mapper 4 (MMC3)
       - *Super Mario Bras. 3, Mega Man 3-6, TMNT II: The Arcade Game, Shadow of the Ninja*
       - *Shadow of the Ninja, Batman: The Video Game (US/EU)*
+
+## Screenshots
+
+
+## Note
+ROM files are *not* included in this repository. You must provide your own legally obtained ROMs.

@@ -14,7 +14,7 @@ pub fn build(b: *std.Build) void {
     });
 
     exe.root_module.addLibraryPath(
-        b.path("deps/SDL3-3.4.14/lib/x64"),
+        b.path("deps/SDL3-3.4.16/lib/x64"),
     );
 
     exe.root_module.linkSystemLibrary(
