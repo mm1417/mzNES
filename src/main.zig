@@ -112,7 +112,21 @@ fn mixedSample(apu: *const apu_mod.APU) f32 {
 
 // ======== MAIN ========
 pub fn main(init: std.process.Init) !void {
-    var cart = try cartridge.loadCartridge(init.io, init.gpa, "roms/NG.nes");
+    // 那命令行参数
+    var args = try init.minimal.args.iterateAllocator(init.gpa);
+
+    // 第一个参数是程序自身，掠过
+    _ = args.next();
+
+    // 第二个参数是ROM文件路径
+    const rom_path = args.next() orelse {
+        std.debug.print("Usage: zmNES.exe <rom_file.nes>\n", .{});
+        return;
+    };
+    std.debug.print("Loading ROM: {s}\n", .{rom_path});
+
+    // 加载制定ROM
+    var cart = try cartridge.loadCartridge(init.io, init.gpa, rom_path);
     defer cart.deinit(init.gpa);
 
     var bus = bus_mod.Bus.init(&cart);
@@ -159,9 +173,9 @@ pub fn main(init: std.process.Init) !void {
         // h: f32 = 128 * 2.5,
     };
 
-    var fps_frames: u32 = 0;
-    var fps_start = sdl.SDL_GetPerformanceCounter();
-    const fps_frequency = sdl.SDL_GetPerformanceFrequency();
+    // var fps_frames: u32 = 0;
+    // var fps_start = sdl.SDL_GetPerformanceCounter();
+    // const fps_frequency = sdl.SDL_GetPerformanceFrequency();
 
     const TARGET_FPS: u64 = 60;
     const NS_PER_SECOND: u64 = 1_000_000_000;
@@ -369,22 +383,22 @@ pub fn main(init: std.process.Init) !void {
             }
 
             // ----- Frame check -----
-            fps_frames += 1;
-            if (fps_frames >= 120) {
-                const now = sdl.SDL_GetPerformanceCounter();
+            // fps_frames += 1;
+            // if (fps_frames >= 120) {
+            //     const now = sdl.SDL_GetPerformanceCounter();
 
-                const elapsed =
-                    @as(f64, @floatFromInt(now - fps_start)) /
-                    @as(f64, @floatFromInt(fps_frequency));
+            //     const elapsed =
+            //         @as(f64, @floatFromInt(now - fps_start)) /
+            //         @as(f64, @floatFromInt(fps_frequency));
 
-                const fps =
-                    @as(f64, @floatFromInt(fps_frames)) / elapsed;
+            //     const fps =
+            //         @as(f64, @floatFromInt(fps_frames)) / elapsed;
 
-                std.debug.print("FPS: {d:.2}\n", .{fps});
+            //     std.debug.print("FPS: {d:.2}\n", .{fps});
 
-                fps_frames = 0;
-                fps_start = now;
-            }
+            //     fps_frames = 0;
+            //     fps_start = now;
+            // }
         }
     }
     // -------- main loop here --------
